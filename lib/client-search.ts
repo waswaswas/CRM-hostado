@@ -85,7 +85,7 @@ export function looksLikePhoneQuery(query: string): boolean {
   const digits = digitsOnly(trimmed)
   if (digits.length < 3) return false
   // Entire query is phone-ish characters (no letters)
-  return /^[\s\d+().\-/]+$/u.test(trimmed)
+  return /^[\s\d+().\-/]+$/.test(trimmed)
 }
 
 /**
