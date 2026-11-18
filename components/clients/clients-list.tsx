@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/toaster'
 import type { StatusConfig } from '@/types/settings'
 import { useOrganization } from '@/lib/organization-context'
 import { createClient } from '@/lib/supabase/client'
+import { clientMatchesSearch } from '@/lib/client-search'
 
 interface ClientsListProps {
   initialClients: ClientListItem[]
@@ -116,16 +117,9 @@ export function ClientsList({
   useEffect(() => {
     let filtered = clients.filter((client) => !client.is_deleted)
 
-    // Search filter
-    if (search) {
-      const searchLower = search.toLowerCase()
-      filtered = filtered.filter(
-        (client) =>
-          client.name.toLowerCase().includes(searchLower) ||
-          client.company?.toLowerCase().includes(searchLower) ||
-          client.email?.toLowerCase().includes(searchLower) ||
-          client.phone?.toLowerCase().includes(searchLower)
-      )
+    // Search filter (phone format-insensitive; Cyrillic/Latin name/company)
+    if (search.trim()) {
+      filtered = filtered.filter((client) => clientMatchesSearch(client, search))
     }
 
     // Type filter (Presales or Customer)
