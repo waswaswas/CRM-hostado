@@ -369,7 +369,7 @@ export function RemindersCard({
                         {reminder.done && <CheckCircle2 className="h-5 w-5 sm:h-4 sm:w-4" />}
                       </button>
                       <Link
-                        href={reminder.client_id ? `/clients/${reminder.client_id}` : '#'}
+                        href={reminder.ticket_id ? `/tickets/${reminder.ticket_id}` : reminder.client_id ? `/clients/${reminder.client_id}` : '#'}
                         className="flex-1 min-w-0 overflow-hidden transition-colors hover:text-primary"
                         onClick={(e) => !reminder.client_id && e.preventDefault()}
                       >
@@ -406,7 +406,7 @@ export function RemindersCard({
                       >
                         {reminder.done && <CheckCircle2 className="h-5 w-5 sm:h-4 sm:w-4" />}
                       </button>
-                      <Link href={reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
+                      <Link href={reminder.ticket_id ? `/tickets/${reminder.ticket_id}` : reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
                         <p className="font-medium text-base sm:text-sm text-foreground break-words">{reminder.title}</p>
                         <p className="text-sm sm:text-xs text-muted-foreground truncate mt-1">{getClientName(reminder)}</p>
                         <p className="text-xs text-muted-foreground mt-1 truncate">{formatDateTime(reminder.due_at)}</p>
@@ -440,7 +440,7 @@ export function RemindersCard({
                       >
                         {reminder.done && <CheckCircle2 className="h-5 w-5 sm:h-4 sm:w-4" />}
                       </button>
-                      <Link href={reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
+                      <Link href={reminder.ticket_id ? `/tickets/${reminder.ticket_id}` : reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
                         <p className="font-medium text-base sm:text-sm text-foreground break-words">{reminder.title}</p>
                         <p className="text-sm sm:text-xs text-muted-foreground truncate mt-1">{getClientName(reminder)}</p>
                         <p className="text-xs text-muted-foreground mt-1 truncate">{formatDateTime(reminder.due_at)}</p>
@@ -481,7 +481,7 @@ export function RemindersCard({
                   >
                     {reminder.done && <CheckCircle2 className="h-5 w-5 sm:h-4 sm:w-4" />}
                   </button>
-                  <Link href={reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
+                  <Link href={reminder.ticket_id ? `/tickets/${reminder.ticket_id}` : reminder.client_id ? `/clients/${reminder.client_id}` : '#'} className="flex-1 min-w-0 overflow-hidden hover:text-primary" onClick={(e) => !reminder.client_id && e.preventDefault()}>
                     <p className="font-medium text-base sm:text-sm line-through text-muted-foreground break-words">{reminder.title}</p>
                     <p className="text-sm sm:text-xs text-muted-foreground truncate mt-1">{getClientName(reminder)}</p>
                     <p className="text-xs text-muted-foreground mt-1">{formatDateTime(reminder.due_at)}</p>
@@ -559,7 +559,7 @@ export function RemindersCard({
                             } hover:opacity-80`}
                           >
                             <Link
-                              href={reminder.client_id ? `/clients/${reminder.client_id}` : '#'}
+                              href={reminder.ticket_id ? `/tickets/${reminder.ticket_id}` : reminder.client_id ? `/clients/${reminder.client_id}` : '#'}
                               className={`block truncate ${!reminder.client_id ? 'cursor-default' : ''}`}
                               title={reminder.title}
                               onClick={(e) => {

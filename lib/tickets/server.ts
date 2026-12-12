@@ -1,0 +1,132 @@
+import 'server-only'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
+import { getCurrentOrganizationId } from '@/app/actions/organizations'
+import { matchesMailbox, normalize, uuid, type Board, type Contact, type Entry, type Ticket } from './model'
+
+export class TicketError extends Error { }
+type DB = NonNullable<ReturnType<typeof createAdminClient>>
+export function checked<T>(res: { data: T; error: { message: string } | null }) {
+  if (res.error) throw new Error(res.error.message)
+  return res.data
+}
+export async function ticketSession(expected?: string) {
+  const client = await createClient()
+  const [auth, org] = await Promise.all([client.auth.getUser(), getCurrentOrganizationId()])
+  const me = auth.data.user?.id
+  if (!me || !org || (expected && org !== expected)) throw new TicketError('Sign in and select the correct organization.')
+  const db = createAdminClient()
+  if (!db) throw new TicketError('Tickets requires the GMS server configuration.')
+  const allowed = async (permission: string) => checked(await db.rpc('gms_ticket_allowed', { org, actor: me, permission })) === true
+  if (!await allowed('tickets')) throw new TicketError('Tickets access is required.')
+  return { db, org, me, allowed }
+}
+type Session = Awaited<ReturnType<typeof ticketSession>>
+const contactFields = 'id,name,email,phone,company'
+async function allRows<T>(read: (start: number, end: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
+  const rows: T[] = []
+  for (let from = 0; ; from += 400) {
+    const page = (checked(await read(from, from + 399)) || []) as T[]
+    rows.push(...page)
+    if (page.length < 400) return rows
+  }
+}
+async function loadTickets({ db, org }: Session, clientId?: string, ticketId?: string) {
+  const rows = await allRows<Ticket & { reminders: { title: string; due_at: string; done: boolean }[] }>((start, end) => {
+    let q = db.from('tickets').select(`id,number,subject,service,client_id,assigned_to,offer_id,status,outcome,revision,updated_at,pending_email_id,
+      client:clients!inner(${contactFields}),reminders(title,due_at,done)`)
+      .eq('organization_id', org).eq('client.organization_id', org).eq('client.is_deleted', false)
+      .eq('reminders.organization_id', org).eq('reminders.done', false)
+      .order('updated_at', { ascending: false }).order('id')
+    if (clientId) q = q.eq('client_id', clientId)
+    if (ticketId) q = q.eq('id', ticketId)
+    return q.range(start, end)
+  })
+  return rows.map(({ reminders, ...ticket }) => ({ ...ticket, reminder: reminders?.[0] ?? null }))
+}
+async function loadMembers({ db, org, me }: Session) {
+  const [members, grants] = await Promise.all([
+    db.from('organization_members').select('user_id,role').eq('organization_id', org).eq('is_active', true),
+    db.from('organization_permissions').select('user_id').eq('organization_id', org).eq('feature', 'tickets').eq('has_access', true)
+  ])
+  const granted = new Set(checked(grants)?.map(x => x.user_id))
+  const staff = (checked(members) || []).filter(x => ['owner', 'admin'].includes(x.role) || granted.has(x.user_id))
+  const profiles = checked(await db.from('user_profiles').select('id,email').in('id', staff.map(x => x.user_id))) || []
+  const labels = new Map(profiles.map(x => [x.id, x.email]))
+  return {
+    canRestore: staff.some(x => x.user_id === me && ['owner', 'admin'].includes(x.role)),
+    members: staff.map(x => ({ id: x.user_id, label: labels.get(x.user_id) || 'User ' + x.user_id.slice(0, 6) }))
+  }
+}
+export async function contactSearch(s: Session, query: string): Promise<Contact[]> {
+  if (!await s.allowed('clients')) return []
+  const term = query.trim().slice(0, 254)
+  return checked(await s.db.rpc('gms_ticket_contacts', { p_org: s.org, p_actor: s.me, p_query: term })) || []
+}
+async function loadDetail(s: Session, ticket: Ticket, canOffer: boolean, canSend: boolean) {
+  const { db, org, me } = s
+  const clientId = ticket.client_id
+  type Mail = { id: string; subject: string; from_email: string; to_email: string; body_text: string; direction: string; is_deleted: boolean; organization_id: string; client_id: string }
+  const [rows, offers, sequences, blocked, available] = await Promise.all([
+    allRows<Entry & { mail: Mail | null }>((start, end) => db.from('ticket_events')
+      .select('id,created_at,kind,actor_id,body,email_id,mail:emails(id,subject,from_email,to_email,body_text,direction,is_deleted,organization_id,client_id)')
+      .eq('organization_id', org).eq('ticket_id', ticket.id).order('created_at').order('id').range(start, end)),
+    canOffer ? db.from('offers').select('id,title,status,owner_id').eq('organization_id', org).eq('client_id', clientId).order('created_at', { ascending: false }) : null,
+    db.from('offer_email_enrollments').select('offer_id').eq('organization_id', org).eq('client_id', clientId).eq('status', 'active'),
+    isSuppressed(db, org, [ticket.client.email]),
+    canSend ? db.from('emails').select('id,subject,direction,sent_at,from_email,to_email,used:ticket_events(id)').eq('organization_id', org)
+      .eq('owner_id', me).eq('client_id', clientId).eq('status', 'sent').eq('is_deleted', false)
+      .is('used', null).order('sent_at', { ascending: false }).limit(100) : null,
+  ])
+  const active = new Set(checked(sequences)?.map(x => x.offer_id))
+  const events: Entry[] = rows.map(({ mail, ...event }) => {
+    if (!mail || mail.is_deleted || mail.organization_id !== org || mail.client_id !== clientId) return event
+    return {
+      ...event,
+      subject: mail.subject,
+      body: mail.body_text || event.body,
+      address: mail.direction === 'inbound' ? mail.from_email : mail.to_email,
+      direction: mail.direction
+    }
+  })
+  return {
+    ticket,
+    events,
+    blocked,
+    offers: (offers ? checked(offers) || [] : []).map(o => ({ id: o.id, title: o.title, status: o.status, canOpen: o.owner_id === me, active: active.has(o.id) })),
+    emails: (available ? checked(available) || [] : []).filter(mail => matchesMailbox(ticket.client.email, mail)).map(({ id, subject, direction, sent_at }) => ({ id, subject, direction, sent_at })),
+    sequenceActive: !!ticket.offer_id && active.has(ticket.offer_id)
+  }
+}
+export async function board(ticketId?: string, clientId?: string): Promise<Board> {
+  const s = await ticketSession()
+  if ((ticketId && !uuid(ticketId)) || (clientId && !uuid(clientId))) throw new TicketError('Invalid identifier.')
+  const [tickets, team, canSend, canOffer, canClient] = await Promise.all([loadTickets(s, undefined, ticketId), loadMembers(s), s.allowed('email'), s.allowed('offers'), s.allowed('clients')])
+  const ticket = tickets.find(t => t.id === ticketId)
+  if (ticketId && !ticket) throw new TicketError('Ticket not found in this organization.')
+  const preset = clientId && canClient ? checked(await s.db.from('clients').select(contactFields).eq('id', clientId)
+    .eq('organization_id', s.org).eq('is_deleted', false).maybeSingle()) || undefined : undefined
+  return {
+    organization: s.org,
+    me: s.me,
+    ...team,
+    canSend,
+    canOffer,
+    canClient,
+    tickets,
+    preset,
+    selected: ticket ? await loadDetail(s, ticket, canOffer, canSend) : undefined
+  }
+}
+export async function clientRows(id: string) {
+  if (!uuid(id)) throw new TicketError('Invalid contact.')
+  const s = await ticketSession()
+  if (!await s.allowed('clients')) throw new TicketError('Clients access required.')
+  return loadTickets(s, id)
+}
+export async function isSuppressed(db: DB, org: string, recipients: (string | null | undefined)[]) {
+  const addresses = Array.from(new Set(recipients.map(normalize).filter(Boolean)))
+  if (!addresses.length) return false
+  const rows = checked(await db.from('ticket_opt_outs').select('address').eq('organization_id', org).in('address', addresses).limit(1))
+  return !!rows?.length
+}

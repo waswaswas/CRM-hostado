@@ -206,6 +206,7 @@ export function OrganizationSettingsDialog({
   const defaultViewerPermissions: Record<string, boolean> = {
     dashboard: false,
     clients: false,
+    tickets: false,
     offers: false,
     emails: false,
     accounting: false,
@@ -404,6 +405,7 @@ export function OrganizationSettingsDialog({
                                 {[
                                   { key: 'dashboard', label: 'Dashboard' },
                                   { key: 'clients', label: 'Clients' },
+                                  { key: 'tickets', label: 'Tickets' },
                                   { key: 'offers', label: 'Offers' },
                                   { key: 'emails', label: 'Emails' },
                                   { key: 'accounting', label: 'Accounting' },

@@ -20,6 +20,7 @@ const SIDEBAR_ABS = path.join(ROOT, 'app/actions/sidebar-access.ts')
 const SIDEBAR_FEATURES = [
   'dashboard',
   'clients',
+  'tickets',
   'offers',
   'emails',
   'accounting',

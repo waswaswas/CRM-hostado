@@ -7,7 +7,7 @@ import {
   type SidebarFeature,
 } from '@/app/actions/sidebar-access'
 
-const CACHE_KEY_PREFIX = 'hostado-sidebar-access-v2-'
+const CACHE_KEY_PREFIX = 'hostado-sidebar-access-v3-'
 const CACHE_EXPIRY_MS = 5 * 60 * 1000 // 5 minutes
 
 export type Feature = SidebarFeature
@@ -15,6 +15,7 @@ export type Feature = SidebarFeature
 const defaultPermissions: Record<Feature, boolean> = {
   dashboard: false,
   clients: false,
+  tickets: false,
   offers: false,
   emails: false,
   accounting: false,

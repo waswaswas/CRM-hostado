@@ -1,5 +1,6 @@
 'use server'
 
+import { validAddress } from '@/lib/tickets/model'
 import { createClient } from '@/lib/supabase/server'
 import { Client, ClientStatus } from '@/types/database'
 import { revalidatePath } from 'next/cache'
@@ -29,8 +30,13 @@ export async function createClientRecord(data: {
     throw new Error('No organization selected')
   }
 
+  if (data.client_type === 'presales' && !data.phone?.trim() && !validAddress(data.email)) {
+    throw new Error('Enter an email address or a phone number')
+  }
   const insertData: any = {
     ...data,
+    name: data.name.trim() || data.email?.trim() || data.phone?.trim(),
+    email: data.email?.trim() || null,
     owner_id: user.id,
     organization_id: organizationId,
     status: data.status || (data.client_type === 'customer' ? 'active' : 'contacted'), // Default status based on type

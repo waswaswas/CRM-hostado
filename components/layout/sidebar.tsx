@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import type { LucideIcon } from 'lucide-react'
-import { LayoutDashboard, Users, Settings, FileText, Mail, Building2, Menu, X, User, ListTodo, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
+import { Ticket, LayoutDashboard, Users, Settings, FileText, Mail, Building2, Menu, X, User, ListTodo, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ type SidebarNavItem =
 const allNavigation: SidebarNavItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, feature: 'dashboard' },
   { name: 'Clients', href: '/clients', icon: Users, feature: 'clients' },
+  { name: 'Tickets', href: '/tickets', icon: Ticket, feature: 'tickets' },
   { name: 'Offers', href: '/offers', icon: FileText, feature: 'offers' },
   { name: 'Emails', href: '/emails', icon: Mail, feature: 'emails' },
   { name: 'Accounting', href: '/accounting', icon: Building2, feature: 'accounting' },

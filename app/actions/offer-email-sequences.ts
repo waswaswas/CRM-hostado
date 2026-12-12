@@ -3,6 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { renderTemplate } from '@/lib/email-template-utils'
+import { isSuppressed } from '@/lib/tickets/server'
 import { sendEmail } from '@/lib/email-provider'
 import { getOrganizationEmailConfigForSendingById } from './organizations'
 import type { Offer } from '@/types/database'
@@ -60,6 +61,10 @@ async function sendSequenceEmail(
   const bodyHtml = renderTemplate(step.bodyHtml, vars)
 
   const orgId = (offer as Offer & { organization_id?: string }).organization_id
+  if (!orgId || await isSuppressed(admin, orgId, [toEmail])) {
+    if (orgId) await stopOfferEmailSequence(offer.id, 'opt_out')
+    return false
+  }
   const orgConfig = orgId ? await getOrganizationEmailConfigForSendingById(orgId) : null
 
   const result = await sendEmail(
@@ -90,6 +95,7 @@ async function sendSequenceEmail(
     sent_at: new Date().toISOString(),
     folder: 'sent',
     direction: 'outbound',
+    provider_message_id: result.messageId,
     metadata: { offer_id: offer.id, sequence_step: step.step },
   })
 
@@ -131,7 +137,11 @@ export async function enrollOfferInEmailSequence(offer: Offer): Promise<void> {
     return
   }
 
-  await sendSequenceEmail(offer, step0, toEmail, offer.recipient_snapshot?.name || toEmail)
+  const sent = await sendSequenceEmail(offer, step0, toEmail, offer.recipient_snapshot?.name || toEmail)
+  if (!sent) {
+    await stopOfferEmailSequence(offer.id, 'initial_send_failed')
+    return
+  }
 
   await admin
     .from('offer_email_enrollments')

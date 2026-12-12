@@ -11,7 +11,7 @@ const COOKIE_NAME = 'current_organization_id'
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365 // 1 year
 
 // Valid feature names as defined in the database constraint
-const VALID_FEATURES = ['dashboard', 'clients', 'offers', 'email', 'accounting', 'reminders', 'settings', 'users', 'todo']
+const VALID_FEATURES = ['dashboard', 'clients', 'tickets', 'offers', 'email', 'accounting', 'reminders', 'settings', 'users', 'todo']
 
 function isValidFeature(feature: string): boolean {
   const normalized = normalizeFeatureName(feature)
@@ -125,7 +125,7 @@ export async function getDashboardPermissionContext(organizationIdOverride?: str
   const hasClients = map['clients'] === true
   const hasReminders = map['reminders'] === true
   const hasTodo = map['todo'] === true
-  const featureKeys = ['dashboard', 'clients', 'offers', 'emails', 'accounting', 'reminders', 'settings', 'users', 'todo']
+  const featureKeys = ['dashboard', 'clients', 'tickets', 'offers', 'emails', 'accounting', 'reminders', 'settings', 'users', 'todo']
   const hasAnyPermission = featureKeys.some((f) => map[f] === true)
   return { hasAnyPermission, hasDashboard, hasClients, hasReminders, hasTodo }
 }
@@ -899,6 +899,7 @@ export async function joinOrganizationByCode(code: string): Promise<Organization
   const defaultPermissions = [
     { feature: 'dashboard', has_access: false },
     { feature: 'clients', has_access: false },
+    { feature: 'tickets', has_access: false },
     { feature: 'offers', has_access: false },
     { feature: 'emails', has_access: false },
     { feature: 'accounting', has_access: false },
@@ -1263,6 +1264,7 @@ export async function getMemberPermissions(
     return {
       dashboard: true,
       clients: true,
+      tickets: true,
       offers: true,
       emails: true,
       accounting: true,
@@ -1283,6 +1285,7 @@ export async function getMemberPermissions(
   const permMap: Record<string, boolean> = {
     dashboard: false,
     clients: false,
+    tickets: false,
     offers: false,
     emails: false, // UI uses 'emails' (plural)
     accounting: false,

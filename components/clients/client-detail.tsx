@@ -10,6 +10,8 @@ import {
   getClientStatusBadgeProps,
 } from '@/lib/status-utils'
 import type { StatusConfig } from '@/types/settings'
+import { ClientTickets } from '@/components/tickets/client-tickets'
+import { useFeaturePermissions } from '@/lib/hooks/use-feature-permissions'
 import { useOrganization } from '@/lib/organization-context'
 import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -161,6 +163,7 @@ export function ClientDetail({
   const [editingReminder, setEditingReminder] = useState<Reminder | null>(null)
   const [showNoteDialog, setShowNoteDialog] = useState(false)
   const [proformaOpen, setProformaOpen] = useState(false)
+  const { permissions: featureAccess } = useFeaturePermissions()
   const [detailTab, setDetailTab] = useState('timeline')
   /** Feed filter inside the Timeline tab: both (default), timeline-only, or notes-only. */
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('both')
@@ -591,7 +594,7 @@ export function ClientDetail({
         ? 'No notes yet.'
         : 'No interactions or notes yet.'
 
-  const renderTabActions = (options?: { mobile?: boolean }) => (
+  const renderTabActions = (options?: { mobile?: boolean }) => detailTab === 'tickets' ? null : (
     <MobileFormActionsBar
       className={cn(
         options?.mobile &&
@@ -1055,6 +1058,7 @@ export function ClientDetail({
               <div className="min-w-0 overflow-x-auto overflow-y-hidden -mx-1 px-1 md:mx-0 md:px-0 [scrollbar-width:thin]">
                 <TabsList className="flex flex-nowrap w-max">
                   <TabsTrigger value="timeline" className="shrink-0">Timeline</TabsTrigger>
+                  {featureAccess.tickets && <TabsTrigger value="tickets" className="shrink-0">Tickets</TabsTrigger>}
                   <TabsTrigger value="offers" className="shrink-0">Offers</TabsTrigger>
                   <TabsTrigger value="reminders" className="shrink-0">Reminders</TabsTrigger>
                 </TabsList>
@@ -1064,6 +1068,9 @@ export function ClientDetail({
               </div>
             </div>
 
+            {featureAccess.tickets && <TabsContent value="tickets">
+              <ClientTickets key={client.id} clientId={client.id} />
+            </TabsContent>}
             <TabsContent value="timeline" className="space-y-4 pb-4 lg:pb-0">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div

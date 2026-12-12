@@ -13,6 +13,7 @@ import {
 export type SidebarFeature =
   | 'dashboard'
   | 'clients'
+  | 'tickets'
   | 'offers'
   | 'emails'
   | 'accounting'
@@ -24,6 +25,7 @@ export type SidebarFeature =
 const SIDEBAR_FEATURES: SidebarFeature[] = [
   'dashboard',
   'clients',
+  'tickets',
   'offers',
   'emails',
   'accounting',
@@ -43,6 +45,7 @@ function denyAllPermissions(): Record<SidebarFeature, boolean> {
   return {
     dashboard: false,
     clients: false,
+    tickets: false,
     offers: false,
     emails: false,
     accounting: false,

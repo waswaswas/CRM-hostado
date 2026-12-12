@@ -78,10 +78,10 @@ export default function NewClientPage() {
     e.preventDefault()
     
     // Validation
-    if (clientType === 'presales' && !formData.phone.trim()) {
+    if (clientType === 'presales' && !formData.phone.trim() && !formData.email.trim()) {
       toast({
         title: 'Error',
-        description: 'Phone number is required for Presales clients',
+        description: 'Enter an email address or a phone number',
         variant: 'destructive',
       })
       return
@@ -100,7 +100,7 @@ export default function NewClientPage() {
 
     try {
       const client = await createClientRecord({
-        name: formData.name || formData.phone, // Use phone as name if name not provided for presales
+        name: formData.name.trim() || formData.email.trim() || formData.phone.trim(),
         company: formData.company || undefined,
         email: formData.email || undefined,
         phone: formData.phone || undefined,
@@ -160,11 +160,11 @@ export default function NewClientPage() {
                     <h3 className="text-lg font-semibold">Presales</h3>
                   </div>
                   <p className="text-sm text-muted-foreground">
-                    Quick add with phone number only. Perfect for cold calls and quick leads.
+                    Start with an email address or phone number and fill in the details later.
                   </p>
                   <div className="mt-4 text-xs text-muted-foreground">
-                    <p className="font-medium">Required: Phone</p>
-                    <p>Optional: Name, Email, Company, Notes</p>
+                    <p className="font-medium">Required: Email or phone</p>
+                    <p>Optional: Name, Company, Notes</p>
                   </div>
                 </button>
 
@@ -214,7 +214,7 @@ export default function NewClientPage() {
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
               {isPresales
-                ? 'Quick add - only phone number is required'
+                ? 'Quick add - enter an email or a phone number'
                 : 'Complete client information'}
             </p>
           </div>
@@ -264,14 +264,14 @@ export default function NewClientPage() {
 
               <div className="space-y-2">
                 <label htmlFor="phone" className="text-sm font-medium">
-                  Phone {isPresales && <span className="text-destructive">*</span>}
+                  Phone {isPresales && "(or email)"}
                 </label>
                 <Input
                   id="phone"
                   type="tel"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  required={isPresales}
+                  required={isPresales && !formData.email.trim()}
                   disabled={loading}
                   placeholder="Phone number"
                 />

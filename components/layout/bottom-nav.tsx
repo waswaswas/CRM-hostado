@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import type { LucideIcon } from 'lucide-react'
-import { LayoutDashboard, Users, FileText, Mail, Building2, ListTodo, Sparkles } from 'lucide-react'
+import { Ticket, LayoutDashboard, Users, FileText, Mail, Building2, ListTodo, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { useFeaturePermissions, type Feature } from '@/lib/hooks/use-feature-permissions'
@@ -16,6 +16,7 @@ type BottomNavItem =
 const navigation: BottomNavItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, feature: 'dashboard' },
   { name: 'Clients', href: '/clients', icon: Users, feature: 'clients' },
+  { name: 'Tickets', href: '/tickets', icon: Ticket, feature: 'tickets' },
   { name: 'Offers', href: '/offers', icon: FileText, feature: 'offers' },
   { name: 'Emails', href: '/emails', icon: Mail, feature: 'emails' },
   { name: 'Accounting', href: '/accounting', icon: Building2, badge: 'Beta', feature: 'accounting' },
@@ -45,7 +46,7 @@ export function BottomNav() {
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background md:hidden">
-      <div className="flex h-16 items-center justify-around">
+      <div className="flex h-16 items-center justify-around overflow-x-auto">
         {filtered.map((item) => {
           const isActive = pathname === item.href || pathname?.startsWith(item.href + '/')
           return (
@@ -53,7 +54,7 @@ export function BottomNav() {
               key={item.name}
               href={item.href}
               className={cn(
-                'flex flex-col items-center justify-center gap-1 flex-1 h-full min-w-0 px-2 transition-colors',
+                'flex flex-col items-center justify-center gap-1 flex-1 h-full min-w-[4.25rem] px-2 transition-colors',
                 isActive
                   ? 'text-primary'
                   : 'text-muted-foreground'

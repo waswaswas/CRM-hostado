@@ -1,6 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { checkOutbound } from '@/lib/tickets/outbound'
 import { sendEmail } from '@/lib/email-provider'
 import { createInteraction } from './interactions'
 import { getCurrentOrganizationId, getOrganizationEmailConfigForSending } from './organizations'
@@ -471,6 +472,8 @@ export async function sendEmailNow(emailId: string): Promise<Email> {
     throw new Error('Email not found')
   }
 
+  if (email.metadata?.gms_ticket) throw new Error('Use the original ticket for this message.')
+  await checkOutbound(organizationId, [email.to_email, ...(email.cc_emails || []), ...(email.bcc_emails || [])])
   if (email.status === 'sent') {
     throw new Error('Email already sent')
   }
@@ -606,6 +609,7 @@ export async function scheduleEmail(emailId: string, scheduledAt: string): Promi
       status: 'scheduled',
       scheduled_at: scheduledAt,
     })
+    .is('metadata->>gms_ticket', null)
     .eq('id', emailId)
     .eq('owner_id', user.id)
     .eq('organization_id', organizationId)
@@ -659,6 +663,7 @@ export async function updateEmail(emailId: string, updates: Partial<CreateEmailI
   const { data, error } = await supabase
     .from('emails')
     .update(updateData)
+    .is('metadata->>gms_ticket', null)
     .eq('id', emailId)
     .eq('owner_id', user.id)
     .eq('organization_id', organizationId)

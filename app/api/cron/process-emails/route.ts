@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { checkOutbound } from '@/lib/tickets/outbound'
 import { sendEmail } from '@/lib/email-provider'
 import { createInteraction } from '@/app/actions/interactions'
 import { getOrganizationEmailConfigForSendingById } from '@/app/actions/organizations'
@@ -55,6 +56,8 @@ export async function GET(request: NextRequest) {
 
         // Send email using org-specific SMTP (hostado = env, others = org settings)
         const orgId = (email as { organization_id?: string }).organization_id
+        if (!orgId || email.metadata?.gms_ticket) throw new Error('Invalid scheduled email')
+        await checkOutbound(orgId, [email.to_email, ...(email.cc_emails || []), ...(email.bcc_emails || [])])
         const orgConfig = orgId ? await getOrganizationEmailConfigForSendingById(orgId) : null
         const result = await sendEmail(
           {
