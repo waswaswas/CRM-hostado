@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { checkOutbound } from '@/lib/tickets/outbound'
 import { sendEmail } from '@/lib/email-provider'
 import { createInteraction } from '@/app/actions/interactions'
-import { getOrganizationEmailConfigForSendingById } from '@/app/actions/organizations'
+import { getOrganizationEmailConfigForSendingById } from '@/lib/organization-mail'
 
 // This endpoint should be called by a cron job (e.g., cron-job.org, Vercel Cron)
 // It processes scheduled emails and sends them

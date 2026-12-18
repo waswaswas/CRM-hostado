@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
-import { TrendingUp, Clock, Tag, List, LayoutDashboard, FileText, Users } from 'lucide-react'
+import { TrendingUp, Clock, Tag, List, LayoutDashboard, FileText, Users, Ticket } from 'lucide-react'
 import Link from 'next/link'
 import type { Client } from '@/types/database'
 import type { StatusConfig } from '@/types/settings'
@@ -30,6 +30,7 @@ export type DashboardPermissionFlags = {
   hasClients: boolean
   hasReminders: boolean
   hasTodo: boolean
+  hasTickets: boolean
 }
 
 type DashboardCacheEntry = {
@@ -249,8 +250,13 @@ export function DashboardPageClient({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold">Dashboard</h1>
+        {permContext.hasTickets && (
+          <Button asChild size="sm">
+            <Link href="/tickets"><Ticket className="mr-2 h-4 w-4" />Outreach tickets</Link>
+          </Button>
+        )}
       </div>
 
       <div

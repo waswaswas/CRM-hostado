@@ -78,18 +78,19 @@ export async function getDashboardPermissionContext(organizationIdOverride?: str
   hasClients: boolean
   hasReminders: boolean
   hasTodo: boolean
+  hasTickets: boolean
 }> {
   const supabase = await createClient()
   const {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) {
-    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false }
+    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false, hasTickets: false }
   }
 
   const orgId = organizationIdOverride !== undefined ? organizationIdOverride : await getCurrentOrganizationId()
   if (!orgId) {
-    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false }
+    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false, hasTickets: false }
   }
 
   const { data: member } = await supabase
@@ -101,11 +102,11 @@ export async function getDashboardPermissionContext(organizationIdOverride?: str
     .maybeSingle()
 
   if (!member) {
-    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false }
+    return { hasAnyPermission: false, hasDashboard: false, hasClients: false, hasReminders: false, hasTodo: false, hasTickets: false }
   }
 
   if (member.role === 'owner' || member.role === 'admin') {
-    return { hasAnyPermission: true, hasDashboard: true, hasClients: true, hasReminders: true, hasTodo: true }
+    return { hasAnyPermission: true, hasDashboard: true, hasClients: true, hasReminders: true, hasTodo: true, hasTickets: true }
   }
 
   const { data: perms } = await supabase
@@ -127,7 +128,7 @@ export async function getDashboardPermissionContext(organizationIdOverride?: str
   const hasTodo = map['todo'] === true
   const featureKeys = ['dashboard', 'clients', 'tickets', 'offers', 'emails', 'accounting', 'reminders', 'settings', 'users', 'todo']
   const hasAnyPermission = featureKeys.some((f) => map[f] === true)
-  return { hasAnyPermission, hasDashboard, hasClients, hasReminders, hasTodo }
+  return { hasAnyPermission, hasDashboard, hasClients, hasReminders, hasTodo, hasTickets: map.tickets === true }
 }
 
 export async function setCurrentOrganizationId(organizationId: string) {
@@ -901,7 +902,7 @@ export async function joinOrganizationByCode(code: string): Promise<Organization
     { feature: 'clients', has_access: false },
     { feature: 'tickets', has_access: false },
     { feature: 'offers', has_access: false },
-    { feature: 'emails', has_access: false },
+    { feature: 'email', has_access: false },
     { feature: 'accounting', has_access: false },
     { feature: 'reminders', has_access: false },
     { feature: 'settings', has_access: false },
@@ -1038,91 +1039,6 @@ export async function updateOrganizationEmailSettings(
   revalidatePath('/organizations')
   revalidatePath(`/organizations/${organizationId}`)
   return organization
-}
-
-/** Build SMTP config for a given org (for cron/background). Hostado uses env; others use org settings. */
-export async function getOrganizationEmailConfigForSendingById(organizationId: string): Promise<{
-  from_email: string
-  from_name: string
-  config: import('@/lib/email-provider').EmailConfig | null
-}> {
-  const hostadoId = await getHostadoOrganizationId()
-  const isHostado = organizationId === hostadoId
-
-  if (isHostado) {
-    const fromEmail = process.env.SMTP_FROM_EMAIL || ''
-    const fromName = process.env.SMTP_FROM_NAME || 'Pre-Sales CRM'
-    const host = process.env.SMTP_HOST
-    const port = process.env.SMTP_PORT
-    const user = process.env.SMTP_USER
-    const password = process.env.SMTP_PASSWORD
-    if (!host || !port || !user || !password || !fromEmail || !fromName) {
-      return { from_email: fromEmail, from_name: fromName, config: null }
-    }
-    const portNum = parseInt(port, 10)
-    return {
-      from_email: fromEmail,
-      from_name: fromName,
-      config: {
-        host: host.trim(),
-        port: portNum,
-        secure: portNum === 465,
-        auth: { user: user.trim(), password: password.trim() },
-        from: { email: fromEmail.trim(), name: fromName.trim() },
-      },
-    }
-  }
-
-  const supabase = await createClient()
-  const { data: org } = await supabase
-    .from('organizations')
-    .select('settings')
-    .eq('id', organizationId)
-    .single()
-
-  const email = (org?.settings as any)?.email
-  const fromEmail = (email?.from_email as string) || ''
-  const fromName = (email?.from_name as string) || ''
-
-  if (
-    !email?.smtp_host ||
-    !email?.smtp_port ||
-    !email?.smtp_user ||
-    !email?.smtp_password ||
-    !fromEmail ||
-    !fromName
-  ) {
-    return { from_email: fromEmail, from_name: fromName, config: null }
-  }
-
-  const portNum = parseInt(String(email.smtp_port), 10)
-  return {
-    from_email: fromEmail,
-    from_name: fromName,
-    config: {
-      host: String(email.smtp_host).trim(),
-      port: portNum,
-      secure: (email.smtp_secure as boolean) ?? portNum === 465,
-      auth: {
-        user: String(email.smtp_user).trim(),
-        password: String(email.smtp_password).trim(),
-      },
-      from: { email: fromEmail.trim(), name: fromName.trim() },
-    },
-  }
-}
-
-/** Build SMTP config for sending (current org from cookie). Hostado uses env; other orgs use organization.settings.email. */
-export async function getOrganizationEmailConfigForSending(): Promise<{
-  from_email: string
-  from_name: string
-  config: import('@/lib/email-provider').EmailConfig | null
-}> {
-  const organizationId = await getCurrentOrganizationId()
-  if (!organizationId) {
-    return { from_email: '', from_name: '', config: null }
-  }
-  return getOrganizationEmailConfigForSendingById(organizationId)
 }
 
 /** For the emails feature: whether current org can send/receive (hostado uses env; others need settings). */

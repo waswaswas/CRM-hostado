@@ -82,7 +82,7 @@ function harness({actor=me,organization=org,permissions=['tickets','email'],reje
     '@/app/actions/organizations':organizations,'./model':model
   })
   const actions=load('app/actions/tickets.ts',{
-    'next/cache':{revalidatePath:()=>{}},'./organizations':organizations,
+    'next/cache':{revalidatePath:()=>{}},'@/lib/organization-mail':organizations,
     '@/lib/tickets/model':model,'@/lib/tickets/server':server,'@/lib/tickets/send':send,
     '@/lib/email-provider':{sendEmail:async (args,conf)=>{assert.equal(conf,config);events.push({name:'smtp',args});return mailResult}}
   })
@@ -140,4 +140,60 @@ test('opt-outs are checked per organization with trimmed and normalized addresse
     in(key,value){assert.deepEqual([key,value],['address',['alex@example.org']]);return this},
     limit(){return {data:[{}]}}}
   assert.equal(await h.server.isSuppressed(db,org,[' Alex@Example.org ','alex@example.org',null]),true)
+})
+
+test('dashboard access follows Tickets independently of access to the other modules', async()=>{
+  for (const [role,grants,expected] of [
+    ['owner',[],true], ['admin',[],true], ['viewer',['tickets'],true],
+    ['moderator',['clients','email'],false], [null,['tickets'],false],
+  ]){
+    const db={
+      auth:{getUser:async()=>({data:{user:{id:me}}})},
+      from(table){
+        return {select(){return this},eq(){return this},
+          maybeSingle:async()=>({data:role?{role}:null}),
+          then(resolve){assert.equal(table,'organization_permissions');resolve({data:grants.map(feature=>({feature,has_access:true}))})}
+        }
+      }
+    }
+    const actions=load('app/actions/organizations.ts',{
+      '@/lib/supabase/server':{createClient:async()=>db},
+      '@/lib/feature-permission-access':{},'next/cache':{},'next/headers':{},'next/navigation':{},
+    })
+    assert.equal((await actions.getDashboardPermissionContext(org)).hasTickets,expected)
+    assert.equal(actions.getOrganizationEmailConfigForSendingById,undefined)
+  }
+})
+test('ticket reminders check current team access before sending, including after revocation',async()=>{
+  for(const access of [true,false,'error']){
+    const sent=[]
+    const tables={
+      notification_preferences:[{user_id:me,reminder_emails_enabled:true,reminder_emails_at_due:true}],
+      clients:[{id:'client',name:'Example',organization_id:org}],
+      reminders:[{id:'r',client_id:'client',organization_id:org,ticket_id:ticket,title:'Next call',due_at:new Date(Date.now()-10000).toISOString()}],
+      user_profiles:{email:'team@example.org'},reminder_email_sends:null,
+    }
+    const admin={
+      from(name){
+        assert.ok(Object.hasOwn(tables,name))
+        return { select(){return this},eq(){return this},in(){return this},lte(){return this},
+          then(resolve){resolve({data:tables[name]})},maybeSingle(){return this},insert:async()=>({}) }
+      },
+      rpc:async(name,args)=>{
+        assert.equal(name,'gms_ticket_allowed')
+        assert.deepEqual(args,{org,actor:me,permission:'tickets'})
+        return access==='error'?{error:{}}:{data:access}
+      },
+    }
+    const actions=load('app/actions/reminder-emails.ts',{
+      '@/lib/supabase/admin':{getAdminConfigError:()=>null,createAdminClient:()=>admin},
+      '@/lib/organization-mail':{getOrganizationEmailConfigForSendingById:async()=>({config})},
+      '@/lib/notification-preferences':{normalizeNotificationPreferences:x=>x},
+      '@/lib/email-provider':{sendEmail:async mail=>{sent.push(mail);return {success:true}}},
+      'next/headers':{headers:async()=>({get:()=>null})}
+    })
+    await actions.processReminderEmails()
+    assert.equal(sent.length,access===true?1:0)
+    if(sent.length)assert.ok(sent[0].html.includes('/tickets/'+ticket))
+  }
 })

@@ -2,7 +2,7 @@
 
 import { createAdminClient, getAdminConfigError } from '@/lib/supabase/admin'
 import { sendEmail, getEmailConfig } from '@/lib/email-provider'
-import { getOrganizationEmailConfigForSendingById } from '@/app/actions/organizations'
+import { getOrganizationEmailConfigForSendingById } from '@/lib/organization-mail'
 import {
   normalizeNotificationPreferences,
   type NotificationPreferences,
@@ -73,7 +73,7 @@ function buildReminderEmailHtml(opts: {
     </p>
     <a href="${opts.clientUrl}"
        style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;font-size:14px;">
-      Open client
+      ${opts.clientUrl.includes('/tickets/') ? 'Open ticket' : 'Open client'}
     </a>
     <p style="margin:24px 0 0;font-size:12px;color:#64748b;">
       You received this because reminder emails are enabled in your Hostado settings.
@@ -157,7 +157,7 @@ export async function processReminderEmails(): Promise<{
 
     const { data: dueReminders } = await admin
       .from('reminders')
-      .select('id, title, description, due_at, client_id, organization_id')
+      .select('id, title, description, due_at, client_id, organization_id, ticket_id')
       .in('client_id', clientIds)
       .eq('done', false)
       .lte('due_at', now.toISOString())
@@ -187,6 +187,15 @@ export async function processReminderEmails(): Promise<{
 
     for (const reminder of dueReminders) {
       if (!reminder.client_id) continue
+      if (reminder.ticket_id) {
+        const { data: permitted, error } = await admin.rpc('gms_ticket_allowed', {
+          org: reminder.organization_id, actor: userId, permission: 'tickets',
+        })
+        if (error || permitted !== true) {
+          skipped++
+          continue
+        }
+      }
       const overdue = daysOverdue(reminder.due_at, now)
       const milestones: number[] = []
 
@@ -218,7 +227,9 @@ export async function processReminderEmails(): Promise<{
 
         const client = clientsMap.get(reminder.client_id)
         const clientName = client?.name || client?.company || 'Client'
-        const clientUrl = `${baseUrl}/clients/${reminder.client_id}`
+        const clientUrl = reminder.ticket_id
+          ? `${baseUrl}/tickets/${reminder.ticket_id}`
+          : `${baseUrl}/clients/${reminder.client_id}`
         const subject =
           milestone === 0
             ? `Reminder due now: ${reminder.title}`

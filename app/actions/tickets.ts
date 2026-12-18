@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { getOrganizationEmailConfigForSendingById } from './organizations'
+import { getOrganizationEmailConfigForSendingById } from '@/lib/organization-mail'
 import { sendEmail } from '@/lib/email-provider'
 import { validate, type RequestData, type Result } from '@/lib/tickets/model'
 import { ticketSession, checked, TicketError, contactSearch, clientRows } from '@/lib/tickets/server'
