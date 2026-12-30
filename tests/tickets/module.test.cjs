@@ -255,3 +255,44 @@ test('personal reminder email only reaches its active author, even for a client 
     assert.deepEqual(sent,active?['author@example.org']:[])
   }
 })
+
+test('Hostado shares client notes with Clients users, keeps changes with the author and Quick notes with the account', async () => {
+  const author = randomUUID(), client = randomUUID(), otherOrg = randomUUID()
+  let allowed = true, currentOrg = org
+  const tables = {
+    clients: [{ id: client, organization_id: org, owner_id: author, is_deleted: false }],
+    client_notes: [author, me].map(author_id => ({ id: randomUUID(), client_id: client, author_id, organization_id: org })),
+    user_quick_notes: [author, me].map(user_id => ({ id: randomUUID(), user_id })),
+  }
+  const db = {
+    auth: { getUser: async () => ({ data: { user: { id: me } } }) },
+    from(table) {
+      let rows = tables[table]
+      return {
+        select() { return this }, order() { return this },
+        eq(key, value) { rows = rows.filter(row => row[key] === value); return this },
+        maybeSingle: async () => ({ data: rows[0] || null }),
+        then(resolve) { resolve({ data: rows }) },
+      }
+    },
+  }
+  const imports = { '@/lib/supabase/server': { createClient: async () => db }, 'next/cache': {} }
+  const notes = load('app/actions/notes.ts', {
+    ...imports,
+    './organizations': {
+      getCurrentOrganizationId: async () => currentOrg,
+      isHostadoOrganization: async id => id === org,
+      hasFeaturePermission: async (id, feature) => id === org && feature === 'clients' && allowed,
+    },
+  })
+  const quick = load('app/actions/quick-notes.ts', imports)
+  const shared = await notes.getNotesForClient(client)
+  assert.deepEqual(shared.map(n => [n.author_id, n.can_edit]), [[author, false], [me, true]])
+  assert.deepEqual((await quick.getQuickNotes()).map(n => n.user_id), [me])
+  allowed = false
+  assert.deepEqual(await notes.getNotesForClient(client), [])
+  await assert.rejects(notes.createNote({ client_id: client, content: 'denied' }), /Client not found/)
+  currentOrg = otherOrg
+  assert.deepEqual(await notes.getNotesForClient(client), [])
+  assert.deepEqual((await quick.getQuickNotes()).map(n => n.user_id), [me])
+})

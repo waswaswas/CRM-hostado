@@ -1025,12 +1025,14 @@ export function ClientDetail({
                             <div className="min-w-0 flex-1">
                               <div className="mb-2 flex flex-wrap items-center gap-2">
                                 <StickyNote className="h-4 w-4" />
-                                <span className="font-medium">Note</span>
+                                <span className="font-medium">
+                                  {currentOrganization?.slug === 'hostado' ? 'Shared note' : 'Note'}
+                                </span>
                                 {item.note.pinned && (
                                   <Badge variant="outline">Pinned</Badge>
                                 )}
                               </div>
-                              {editingNoteId === item.note.id ? (
+                              {item.note.can_edit !== false && editingNoteId === item.note.id ? (
                                 <div className="space-y-2">
                                   <Textarea
                                     value={editingNoteContent}
@@ -1086,7 +1088,7 @@ export function ClientDetail({
                                 </>
                               )}
                             </div>
-                            {editingNoteId !== item.note.id && (
+                            {item.note.can_edit !== false && editingNoteId !== item.note.id && (
                               <div className="flex shrink-0 justify-end gap-2 sm:justify-start">
                                 <Button
                                   variant="ghost"
@@ -1447,6 +1449,11 @@ export function ClientDetail({
             <DialogTitle>Add Note</DialogTitle>
             <DialogClose onClose={() => setShowNoteDialog(false)} />
           </DialogHeader>
+          {currentOrganization?.slug === 'hostado' && (
+            <p className="text-sm text-muted-foreground">
+              Everyone with Clients access in Hostado can read this note. Only you can edit or delete it.
+            </p>
+          )}
           <NoteForm
             clientId={client.id}
             onSuccess={() => {

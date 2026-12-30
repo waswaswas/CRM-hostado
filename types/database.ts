@@ -49,6 +49,8 @@ export interface Reminder {
 
 export interface ClientNote {
   id: string
+  /** Computed for the signed-in user. A shared client note can be read-only. */
+  can_edit?: boolean
   created_at: string
   client_id: string
   content: string
