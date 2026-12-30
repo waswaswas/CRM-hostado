@@ -176,7 +176,7 @@ test('ticket reminders check current team access before sending, including after
     const admin={
       from(name){
         assert.ok(Object.hasOwn(tables,name))
-        return { select(){return this},eq(){return this},in(){return this},lte(){return this},
+        return { select(){return this},eq(){return this},is(){return this},in(){return this},lte(){return this},
           then(resolve){resolve({data:tables[name]})},maybeSingle(){return this},insert:async()=>({}) }
       },
       rpc:async(name,args)=>{
@@ -195,5 +195,63 @@ test('ticket reminders check current team access before sending, including after
     await actions.processReminderEmails()
     assert.equal(sent.length,access===true?1:0)
     if(sent.length)assert.ok(sent[0].html.includes('/tickets/'+ticket))
+  }
+})
+
+test('Hostado shares a client timeline with active admins, not inactive members or another organization', async () => {
+  const { canUseClientActivity } = load('lib/client-activity.ts', {
+    'server-only': {}, '@/app/actions/organizations': {getHostadoOrganizationId: async () => org},
+  })
+  const client = randomUUID(), owner = randomUUID()
+  let role = 'admin', active = true
+  const db = { from(table) {
+    const row = table === 'clients'
+      ? {id:client, owner_id:owner, organization_id:org, is_deleted:false}
+      : {organization_id:org, user_id:me, role, is_active:active}
+    let matches = true
+    return {
+      select(){return this},
+      eq(k,v){matches &&= row[k] === v; return this},
+      async maybeSingle(){return {data:matches ? row : null}},
+    }
+  }}
+  assert.equal(await canUseClientActivity(db,org,me,client),true)
+  assert.equal(await canUseClientActivity(db,randomUUID(),me,client),false)
+  active=false
+  assert.equal(await canUseClientActivity(db,org,me,client),false)
+  active=true; role='viewer'
+  assert.equal(await canUseClientActivity(db,org,me,client),false)
+  assert.equal(await canUseClientActivity(db,org,owner,client),true)
+})
+
+test('personal reminder email only reaches its active author, even for a client owned by another person',async()=>{
+  for(const active of [true,false]){
+    const sent=[], owner=randomUUID()
+    const prefs = user_id=>({user_id,reminder_emails_enabled:true,reminder_emails_at_due:true})
+    const tables={
+      notification_preferences:[prefs(owner),prefs(me)],
+      clients:[{id:'client',owner_id:owner,is_deleted:false,name:'Example',organization_id:org}],
+      reminders:[{id:'r',client_id:'client',organization_id:org,author_id:me,done:false,ticket_id:null,
+        title:'Private call',due_at:new Date(Date.now()-10000).toISOString()}],
+      organization_members:[{user_id:me,is_active:active,organization_id:org}],
+      user_profiles:[{id:me,email:'author@example.org'},{id:owner,email:'owner@example.org'}],
+      reminder_email_sends:[],
+    }
+    const admin={from(name){
+      let data=tables[name]
+      return { select(){return this},eq(k,v){data=data.filter(r=>r[k]===v);return this},
+        is(k,v){return this.eq(k,v)},in(k,v){data=data.filter(r=>v.includes(r[k]));return this},
+        lte(){return this},then(resolve){resolve({data})},maybeSingle(){data=data[0]||null;return this},
+        insert:async()=>({})}
+    }}
+    const actions=load('app/actions/reminder-emails.ts',{
+      '@/lib/supabase/admin':{getAdminConfigError:()=>null,createAdminClient:()=>admin},
+      '@/lib/organization-mail':{getOrganizationEmailConfigForSendingById:async()=>({config})},
+      '@/lib/notification-preferences':{normalizeNotificationPreferences:x=>x},
+      '@/lib/email-provider':{sendEmail:async mail=>{sent.push(mail.to);return {success:true}}},
+      'next/headers':{headers:async()=>({get:()=>null})}
+    })
+    await actions.processReminderEmails()
+    assert.deepEqual(sent,active?['author@example.org']:[])
   }
 })

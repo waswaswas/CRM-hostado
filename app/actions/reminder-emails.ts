@@ -144,25 +144,39 @@ export async function processReminderEmails(): Promise<{
       continue
     }
 
-    const { data: clients } = await admin
-      .from('clients')
-      .select('id, name, company, organization_id')
-      .eq('owner_id', userId)
-      .eq('is_deleted', false)
-
-    if (!clients?.length) continue
-
-    const clientIds = clients.map((c) => c.id)
-    const clientsMap = new Map(clients.map((c) => [c.id, c]))
-
-    const { data: dueReminders } = await admin
-      .from('reminders')
-      .select('id, title, description, due_at, client_id, organization_id, ticket_id')
-      .in('client_id', clientIds)
-      .eq('done', false)
-      .lte('due_at', now.toISOString())
-
-    if (!dueReminders?.length) continue
+    // The mail worker uses service_role. Match private reminders to their
+    // author, even when the underlying client is owned by someone else.
+    const fields = 'id, title, description, due_at, client_id, organization_id, ticket_id, author_id'
+    const [{ data: owned }, { data: personal }] = await Promise.all([
+      admin.from('clients').select('id, name, company, organization_id')
+        .eq('owner_id', userId).eq('is_deleted', false),
+      admin.from('reminders').select(fields).eq('author_id', userId)
+        .eq('done', false).lte('due_at', now.toISOString()),
+    ])
+    const clientsMap = new Map((owned || []).map(c => [c.id, c]))
+    const ownedIds = Array.from(clientsMap.keys())
+    // Team follow-ups and organizations without personal reminders retain their old routing.
+    const { data: legacy } = ownedIds.length
+      ? await admin.from('reminders').select(fields).is('author_id', null)
+          .in('client_id', ownedIds).eq('done', false).lte('due_at', now.toISOString())
+      : { data: [] }
+    const dueReminders = (legacy || []).filter(r => !r.author_id && r.client_id &&
+      clientsMap.get(r.client_id)?.organization_id === r.organization_id)
+    const mine = (personal || []).filter(r => r.author_id === userId && r.client_id && !r.ticket_id)
+    if (mine.length) {
+      const [{ data: memberships }, { data: linked }] = await Promise.all([
+        admin.from('organization_members').select('organization_id')
+          .eq('user_id', userId).eq('is_active', true),
+        admin.from('clients').select('id, name, company, organization_id')
+          .in('id', mine.map(r => r.client_id)).eq('is_deleted', false),
+      ])
+      for (const client of linked || []) clientsMap.set(client.id, client)
+      for (const r of mine) {
+        if (memberships?.some(m => m.organization_id === r.organization_id) &&
+            clientsMap.get(r.client_id)?.organization_id === r.organization_id) dueReminders.push(r)
+      }
+    }
+    if (!dueReminders.length) continue
 
     let userEmail: string | null = null
     const { data: profile } = await admin

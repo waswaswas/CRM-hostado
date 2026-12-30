@@ -6,6 +6,7 @@ import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import type { Offer, OfferMetadata, OfferStatus, PaymentProvider } from '@/types/database'
 import { randomBytes } from 'crypto'
+import { sharesHostadoClients } from '@/lib/client-activity'
 import { getCurrentOrganizationId } from './organizations'
 import { normalizeOfferRow } from '@/lib/offers/normalize'
 import { getOfferByPaymentToken } from '@/lib/offers/token-access'
@@ -87,13 +88,15 @@ export async function getOffer(id: string) {
     throw new Error('No organization selected')
   }
 
-  const { data, error } = await supabase
+  let query = supabase
     .from('offers')
     .select('*')
     .eq('id', id)
-    .eq('owner_id', user.id)
     .eq('organization_id', organizationId)
-    .single()
+  if (!await sharesHostadoClients(supabase, organizationId, user.id)) {
+    query = query.eq('owner_id', user.id)
+  }
+  const { data, error } = await query.single()
 
   if (error) {
     if (error.code === 'PGRST116') {
@@ -259,13 +262,16 @@ export async function getOffersForClient(clientId: string) {
     return []
   }
 
-  const { data, error } = await supabase
+  let query = supabase
     .from('offers')
     .select('*')
-    .eq('owner_id', user.id)
     .eq('organization_id', organizationId)
     .eq('client_id', clientId)
     .order('created_at', { ascending: false })
+  if (!await sharesHostadoClients(supabase, organizationId, user.id)) {
+    query = query.eq('owner_id', user.id)
+  }
+  const { data, error } = await query
 
   if (error) {
     // Gracefully handle missing table - this allows the app to work before migration
@@ -784,32 +790,3 @@ export async function markOfferAsPaid(offerId: string, paymentData?: {
   await stopOfferEmailSequence(offerId, 'paid').catch(() => {})
   return offer as Offer
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

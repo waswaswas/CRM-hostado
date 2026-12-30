@@ -5,6 +5,8 @@ import { Reminder } from '@/types/database'
 import { revalidatePath } from 'next/cache'
 import { getCurrentOrganizationId } from './organizations'
 
+// Hostado reminders are stamped with auth.uid() on insert. Keep these reads,
+// writes and fallback queries on the authenticated RLS client, never service_role.
 async function attachClientInfo(
   supabase: Awaited<ReturnType<typeof createClient>>,
   organizationId: string,
@@ -65,7 +67,8 @@ export async function createReminder(data: {
   const { data: reminder, error } = await supabase
     .from('reminders')
     .insert({
-      ...data,
+      title: data.title,
+      description: data.description,
       client_id: data.client_id || null,
       organization_id: organizationId,
       due_at: new Date(data.due_at).toISOString(),
@@ -231,6 +234,8 @@ export async function markReminderDone(id: string, clientId: string | null) {
     .update({ done: true })
     .eq('id', id)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -287,6 +292,8 @@ export async function unmarkReminderDone(id: string, clientId: string | null) {
     .update({ done: false })
     .eq('id', id)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -402,6 +409,8 @@ export async function updateReminder(
     .update(updateData)
     .eq('id', id)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -433,6 +442,8 @@ export async function deleteReminder(id: string, clientId: string) {
     .delete()
     .eq('id', id)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -441,6 +452,3 @@ export async function deleteReminder(id: string, clientId: string) {
   revalidatePath(`/clients/${clientId}`)
   revalidatePath('/dashboard')
 }
-
-
-

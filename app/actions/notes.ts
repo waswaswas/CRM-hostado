@@ -1,7 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { ClientNote } from '@/types/database'
+import { canUseClientActivity } from '@/lib/client-activity'
 import { revalidatePath } from 'next/cache'
 import { getCurrentOrganizationId } from './organizations'
 
@@ -24,23 +24,15 @@ export async function createNote(data: {
     throw new Error('No organization selected')
   }
 
-  // Verify client ownership
-  const { data: client } = await supabase
-    .from('clients')
-    .select('id')
-    .eq('id', data.client_id)
-    .eq('owner_id', user.id)
-    .eq('organization_id', organizationId)
-    .single()
-
-  if (!client) {
+  if (!await canUseClientActivity(supabase, organizationId, user.id, data.client_id)) {
     throw new Error('Client not found')
   }
 
   const { data: note, error } = await supabase
     .from('client_notes')
     .insert({
-      ...data,
+      client_id: data.client_id,
+      content: data.content,
       organization_id: organizationId,
       pinned: data.pinned || false,
     })
@@ -70,19 +62,11 @@ export async function getNotesForClient(clientId: string) {
     return []
   }
 
-  // Verify client ownership
-  const { data: client } = await supabase
-    .from('clients')
-    .select('id')
-    .eq('id', clientId)
-    .eq('owner_id', user.id)
-    .eq('organization_id', organizationId)
-    .single()
-
-  if (!client) {
+  if (!await canUseClientActivity(supabase, organizationId, user.id, clientId)) {
     return []
   }
 
+  // The authenticated session and hostado_private_item RLS select only this author's notes.
   const { data, error } = await supabase
     .from('client_notes')
     .select('*')
@@ -117,7 +101,10 @@ export async function updateNote(id: string, clientId: string, content: string) 
     .from('client_notes')
     .update({ content })
     .eq('id', id)
+    .eq('client_id', clientId)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -145,7 +132,10 @@ export async function toggleNotePin(id: string, clientId: string, pinned: boolea
     .from('client_notes')
     .update({ pinned })
     .eq('id', id)
+    .eq('client_id', clientId)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -173,7 +163,10 @@ export async function deleteNote(id: string, clientId: string) {
     .from('client_notes')
     .delete()
     .eq('id', id)
+    .eq('client_id', clientId)
     .eq('organization_id', organizationId)
+    .select('id')
+    .single()
 
   if (error) {
     throw new Error(error.message)
@@ -181,6 +174,3 @@ export async function deleteNote(id: string, clientId: string) {
 
   revalidatePath(`/clients/${clientId}`)
 }
-
-
-

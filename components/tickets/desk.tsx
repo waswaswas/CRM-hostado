@@ -210,9 +210,10 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
   const disabled = busy || !!t.pending_email_id
   const reason = !b.canSend ? 'Emails permission required.' : !validAddress(c.email) ? 'Add an email address to this contact first.' : d.blocked ? 'This contact has opted out.' : d.sequenceActive ? 'Pause the active offer sequence in Offers before emailing manually.' : ''
   const timeline = useRef<HTMLDivElement>(null)
-  useEffect(() => { const el = timeline.current; if (el) el.scrollTop = el.scrollHeight }, [d.events.length])
+  useEffect(() => { const el = timeline.current; if (el) el.scrollTop = 0 }, [t.id, d.events.length])
   const offer = d.offers.find(x => x.id === t.offer_id)
-  const latest = [...d.events].reverse().find(e => ['sent', 'incoming', 'link'].includes(e.kind))
+  const newestFirst = [...d.events].reverse()
+  const latest = newestFirst.find(e => ['sent', 'incoming', 'link'].includes(e.kind))
   return <>
     <div className="tk-row tk-heading">
       <button className="tk-text" onClick={() => api.open()}><ArrowLeft size={16} />Outreach</button>
@@ -234,7 +235,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
           <h1>{t.subject}</h1>
         </header>
         <div className="tk-history" ref={timeline} role="log" aria-label="Conversation history">
-          {d.events.map(e => {
+          {newestFirst.map(e => {
             const message = ['note', 'link', 'sent', 'failed', 'incoming', 'call'].includes(e.kind)
             const label = short(who(b, e.actor_id))
             return message ? <article key={e.id} className={'tk-entry tk-' + e.kind}>

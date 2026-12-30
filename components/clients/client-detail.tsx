@@ -72,8 +72,6 @@ import { buildDefaultProformaPayloadFromClient } from '@/lib/inv-bg/map'
 const SOURCE_OPTIONS = ['Phone Inbound', 'Phone Outbound', 'Chat', 'Email']
 const CUSTOM_SOURCE_VALUE = '__custom__'
 
-const CLIENT_DETAIL_CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes
-
 type FeedFilter = 'both' | 'timeline' | 'notes'
 
 type TimelineFeedItem =
@@ -91,45 +89,6 @@ type TimelineFeedItem =
       pinned: boolean
       note: ClientNote & { displayDate: string }
     }
-
-type ClientDetailCacheEntry = {
-  fetchedAt: number
-  interactions: Interaction[]
-  reminders: Reminder[]
-  notes: ClientNote[]
-  offers: Offer[]
-}
-
-// In-memory cache for faster back/forward navigation.
-const clientDetailCache = new Map<string, ClientDetailCacheEntry>()
-
-const CLIENT_DETAIL_CACHE_STORAGE_PREFIX = 'hostado:client-detail-cache:v1:'
-
-function readClientDetailCacheFromSession(clientId: string): ClientDetailCacheEntry | null {
-  if (typeof window === 'undefined') return null
-  try {
-    const raw = window.sessionStorage.getItem(`${CLIENT_DETAIL_CACHE_STORAGE_PREFIX}${clientId}`)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as ClientDetailCacheEntry
-    if (!parsed || typeof parsed.fetchedAt !== 'number') return null
-    if (Date.now() - parsed.fetchedAt > CLIENT_DETAIL_CACHE_TTL_MS) return null
-    return parsed
-  } catch {
-    return null
-  }
-}
-
-function writeClientDetailCacheToSession(clientId: string, entry: ClientDetailCacheEntry) {
-  if (typeof window === 'undefined') return
-  try {
-    window.sessionStorage.setItem(
-      `${CLIENT_DETAIL_CACHE_STORAGE_PREFIX}${clientId}`,
-      JSON.stringify(entry)
-    )
-  } catch {
-    // ignore quota/security errors
-  }
-}
 
 interface ClientDetailProps {
   client: Client
@@ -264,97 +223,19 @@ export function ClientDetail({
     setNotes(initialNotes)
     setOffers(initialOffers)
 
-    // Seed caches from SSR so back/forward stays instant.
-    const ssrEntry: ClientDetailCacheEntry = {
-      fetchedAt: Date.now(),
-      interactions: initialInteractions,
-      reminders: initialReminders,
-      notes: initialNotes,
-      offers: initialOffers,
-    }
-    clientDetailCache.set(clientId, ssrEntry)
-    writeClientDetailCacheToSession(clientId, ssrEntry)
-
-    // Stale-while-revalidate in background — never block tabs with Loading...
-    void loadData({ forceNetwork: true, background: true })
+    // Older versions saved personal client activity under a shared client id.
+    // Keep private data in component state only, including after account changes.
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const key = sessionStorage.key(i)
+        if (key?.startsWith('hostado:client-detail-cache:v1:')) sessionStorage.removeItem(key)
+      }
+    } catch { /* sessionStorage can be unavailable in private browsing */ }
+    void loadData()
   }, [client.id])
 
-  async function loadData(options?: { forceNetwork?: boolean; background?: boolean }) {
+  async function loadData() {
     const clientId = client.id
-
-    const forceNetwork = options?.forceNetwork === true
-
-    // When forcing network, bypass both sessionStorage hydration and in-memory cache.
-    // This is important after mutations (notes/reminders/interactions) where the cached entry
-    // may still be stale.
-    if (forceNetwork) {
-      try {
-        const [interactionsData, remindersData, notesData, offersData] = await Promise.allSettled([
-          getInteractionsForClient(clientId),
-          getRemindersForClient(clientId),
-          getNotesForClient(clientId),
-          getOffersForClient(clientId),
-        ])
-
-        const nextInteractions =
-          interactionsData.status === 'fulfilled' ? interactionsData.value : []
-        const nextReminders =
-          remindersData.status === 'fulfilled' ? remindersData.value : []
-        const nextNotes =
-          notesData.status === 'fulfilled' ? notesData.value : []
-        const nextOffers =
-          offersData.status === 'fulfilled' ? offersData.value : []
-
-        setInteractions(nextInteractions)
-        setReminders(nextReminders)
-        setNotes(nextNotes)
-        setOffers(nextOffers)
-
-        const entry: ClientDetailCacheEntry = {
-          fetchedAt: Date.now(),
-          interactions: nextInteractions,
-          reminders: nextReminders,
-          notes: nextNotes,
-          offers: nextOffers,
-        }
-        clientDetailCache.set(clientId, entry)
-        writeClientDetailCacheToSession(clientId, entry)
-      } catch (error) {
-        console.error('Unexpected error loading client data:', error)
-        toast({
-          title: 'Error',
-          description: 'Failed to load some client data. Please check the browser console.',
-          variant: 'destructive',
-        })
-      }
-
-      return
-    }
-
-    // 1) Prefer sessionStorage so a full refresh can still hydrate quickly.
-    const cachedFromSession = readClientDetailCacheFromSession(clientId)
-    if (cachedFromSession) {
-      clientDetailCache.set(clientId, cachedFromSession)
-      setInteractions(cachedFromSession.interactions)
-      setReminders(cachedFromSession.reminders)
-      setNotes(cachedFromSession.notes)
-      setOffers(cachedFromSession.offers)
-      // Keep data fresh even when cache hits.
-      void loadData({ forceNetwork: true, background: true })
-      return
-    }
-
-    // 2) Fallback to in-memory cache (works for navigation back/forward).
-    const cached = clientDetailCache.get(clientId)
-    const isFresh = cached && Date.now() - cached.fetchedAt < CLIENT_DETAIL_CACHE_TTL_MS
-    if (isFresh && cached) {
-      setInteractions(cached.interactions)
-      setReminders(cached.reminders)
-      setNotes(cached.notes)
-      setOffers(cached.offers)
-      return
-    }
-
     try {
       const [interactionsData, remindersData, notesData, offersData] = await Promise.allSettled([
         getInteractionsForClient(clientId),
@@ -389,17 +270,6 @@ export function ClientDetail({
       setReminders(nextReminders)
       setNotes(nextNotes)
       setOffers(nextOffers)
-
-      const entry: ClientDetailCacheEntry = {
-        fetchedAt: Date.now(),
-        interactions: nextInteractions,
-        reminders: nextReminders,
-        notes: nextNotes,
-        offers: nextOffers,
-      }
-
-      clientDetailCache.set(clientId, entry)
-      writeClientDetailCacheToSession(clientId, entry)
     } catch (error) {
       console.error('Unexpected error loading client data:', error)
       toast({
@@ -408,31 +278,6 @@ export function ClientDetail({
         variant: 'destructive',
       })
     }
-  }
-
-  function syncClientDetailCacheForReminders(nextReminders: Reminder[]) {
-    const entry: ClientDetailCacheEntry = {
-      fetchedAt: Date.now(),
-      interactions,
-      reminders: nextReminders,
-      notes,
-      offers,
-    }
-    clientDetailCache.set(client.id, entry)
-    writeClientDetailCacheToSession(client.id, entry)
-  }
-
-  function syncClientDetailCacheForInteractions(nextInteractions: Interaction[]) {
-    const cached = clientDetailCache.get(client.id)
-    const entry: ClientDetailCacheEntry = {
-      fetchedAt: Date.now(),
-      interactions: nextInteractions,
-      reminders: cached?.reminders ?? reminders,
-      notes: cached?.notes ?? notes,
-      offers: cached?.offers ?? offers,
-    }
-    clientDetailCache.set(client.id, entry)
-    writeClientDetailCacheToSession(client.id, entry)
   }
 
   async function handleStatusChange(newStatus: ClientStatus) {
@@ -1152,7 +997,6 @@ export function ClientDetail({
                                     await deleteInteraction(item.interaction.id, client.id)
                                     setInteractions((prev) => {
                                       const next = prev.filter((i) => i.id !== item.interaction.id)
-                                      syncClientDetailCacheForInteractions(next)
                                       return next
                                     })
                                     toast({
@@ -1443,7 +1287,6 @@ export function ClientDetail({
                                       const next = prev.map((r) =>
                                         r.id === reminder.id ? { ...r, done: true } : r
                                       )
-                                      syncClientDetailCacheForReminders(next)
                                       return next
                                     })
                                     toast({
@@ -1484,7 +1327,6 @@ export function ClientDetail({
                                     await deleteReminder(reminder.id, client.id)
                                     setReminders((prev) => {
                                       const next = prev.filter((r) => r.id !== reminder.id)
-                                      syncClientDetailCacheForReminders(next)
                                       return next
                                     })
                                     toast({
@@ -1540,7 +1382,6 @@ export function ClientDetail({
                 const next = [created, ...prev].sort(
                   (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
                 )
-                syncClientDetailCacheForInteractions(next)
                 return next
               })
             }}
@@ -1559,7 +1400,7 @@ export function ClientDetail({
             clientId={client.id}
             onSuccess={() => {
               setShowReminderDialog(false)
-              loadData({ forceNetwork: true, background: true })
+              loadData()
             }}
           />
         </DialogContent>
@@ -1587,7 +1428,6 @@ export function ClientDetail({
                 setEditingReminder(null)
                 setReminders((prev) => {
                   const next = prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r))
-                  syncClientDetailCacheForReminders(next)
                   return next
                 })
                 toast({ title: 'Success', description: 'Reminder updated successfully' })
@@ -1611,7 +1451,7 @@ export function ClientDetail({
             clientId={client.id}
             onSuccess={() => {
               setShowNoteDialog(false)
-              loadData({ forceNetwork: true, background: true })
+              loadData()
             }}
           />
         </DialogContent>
@@ -1627,7 +1467,7 @@ export function ClientDetail({
         }}
         initial={buildDefaultProformaPayloadFromClient(client)}
         onCreated={() => {
-          void loadData({ forceNetwork: true, background: true })
+          void loadData()
         }}
       />
     </div>
@@ -2045,6 +1885,3 @@ function NoteForm({
     </form>
   )
 }
-
-
-
