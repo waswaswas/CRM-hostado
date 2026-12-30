@@ -15,6 +15,7 @@ import { personalize, type SignatureChoice, type Template } from '@/lib/tickets/
 import './tickets.css'
 
 export type TicketApi = {
+  replyControl?: React.ReactNode
   raw?: RawApi
   save: (req: RequestData) => Promise<Result>
   open: (id?: string, template?: string) => void
@@ -91,6 +92,7 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
         <button className="tk-icon" onClick={() => { bump(n => n+1); api.refresh() }} title="Refresh" aria-label="Refresh">
           <RefreshCw size={17} />
         </button>
+        {api.replyControl}
         {api.leadMode !== 'off' && <a className="tk-secondary" href="/tickets/leads"><FileSpreadsheet size={16} />Import XLSX</a>}
         {api.raw && <>
           <button className="tk-secondary" onClick={() => { setView('Raw contacts'); show({ kind: 'add' }) }}><Plus size={16} />Add contact</button>
@@ -218,6 +220,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
         <button className="tk-icon" title="Refresh conversation" aria-label="Refresh conversation" onClick={api.refresh}>
           <RefreshCw size={16} />
         </button>
+        {api.replyControl}
         <button className="tk-secondary" disabled={disabled} onClick={() => closed ? void save({ kind: 'status', status: 'action' }) : show('close')}>
           <CircleCheck size={16} />
           {closed ? 'Reopen' : 'Close ticket'}
@@ -239,9 +242,10 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
                 <b>{e.direction === 'inbound' || e.kind === 'incoming' ? c.name : label}</b>
                 <small>{format(e.created_at)}</small>
               </div>
-              <small>{labels[e.kind]}{e.address ? ' · ' + e.address : ''}</small>
+              <small>{e.kind === 'incoming' && !e.actor_id ? 'Email reply' : labels[e.kind]}{e.address ? ' · ' + e.address : ''}</small>
               {e.subject && <strong>{e.subject}</strong>}
-              {e.sentHtml ? <SentMessage source={e.sentHtml} text={e.body} /> : <p>{e.body}</p>}
+              {e.sentHtml ? <SentMessage source={e.sentHtml} text={e.body} /> :
+                e.kind === 'incoming' && !e.actor_id ? <ReplyBody text={e.body} /> : <p>{e.body}</p>}
             </article> :
               <div key={e.id} className="tk-activity">
                 <Check size={13} />
@@ -428,6 +432,14 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
     </Popup>}
   </>
 }
+function ReplyBody({ text }: { text: string }) {
+  const quoted = text.search(/\n(?:On [^\n]{1,400}wrote:|На [^\n]{1,400}(?:написа|пише):|> ?|-----Original Message-----)/i)
+  if (quoted <= 0) return <p>{text}</p>
+  return <><p>{text.slice(0,quoted).trimEnd()}</p>
+    <details className="tk-quoted"><summary>Quoted message</summary><p>{text.slice(quoted).trim()}</p></details>
+  </>
+}
+
 export function Desk({ board, api }: { board: Board; api: TicketApi }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const lock = useRef(false)
