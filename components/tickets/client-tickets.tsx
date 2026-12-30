@@ -16,8 +16,7 @@ export function ClientTickets({ clientId }: { clientId: string }) {
   }, [clientId])
   return <div className="rounded-lg border bg-card px-4 py-3">
     <div className="flex items-center justify-between py-2">
-      <b>Tickets</b>
-      <Link href={'/tickets?client_id=' + clientId} className="text-sm text-primary">+ New ticket</Link>
+      <b>Outreach</b>
     </div>
     {tickets?.map(t => <Link className="flex items-center justify-between gap-3 border-t py-4 text-sm hover:text-primary" key={t.id} href={'/tickets/' + t.id}>
       <span className="truncate">#{t.number} · {t.subject}</span>

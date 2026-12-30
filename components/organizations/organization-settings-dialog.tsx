@@ -405,7 +405,7 @@ export function OrganizationSettingsDialog({
                                 {[
                                   { key: 'dashboard', label: 'Dashboard' },
                                   { key: 'clients', label: 'Clients' },
-                                  { key: 'tickets', label: 'Tickets' },
+                                  { key: 'tickets', label: 'Outreach' },
                                   { key: 'offers', label: 'Offers' },
                                   { key: 'emails', label: 'Emails' },
                                   { key: 'accounting', label: 'Accounting' },

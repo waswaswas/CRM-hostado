@@ -4,13 +4,9 @@ import { revalidatePath } from 'next/cache'
 import { getOrganizationEmailConfigForSendingById } from '@/lib/organization-mail'
 import { sendEmail } from '@/lib/email-provider'
 import { validate, type RequestData, type Result } from '@/lib/tickets/model'
-import { ticketSession, checked, TicketError, contactSearch, clientRows } from '@/lib/tickets/server'
+import { ticketSession, checked, TicketError, clientRows, dotbotMode } from '@/lib/tickets/server'
 import { deliver } from '@/lib/tickets/send'
 
-export async function ticketContacts(org: string, q: string) {
-  const s = await ticketSession(org)
-  return contactSearch(s, q)
-}
 export async function ticketsForClient(clientId: string) {
   return clientRows(clientId)
 }
@@ -18,13 +14,16 @@ const errors: Record<string, string> = {
   ticket_changed: 'This ticket changed. Refresh before continuing.',
   ticket_forbidden: 'You do not have permission for this action.',
   ticket_client: 'Contact is unavailable. Choose a current GMS contact.',
-  ticket_duplicate_client: 'That email already exists. Search for the contact and select their profile.',
+  ticket_duplicate_client: 'This email is already in Raw contacts or Clients. Search for that address.',
   ticket_similar: 'An open ticket already exists for this service. Review it before creating another.',
+  ticket_ambiguous: 'Review duplicate or archived GMS contacts before proceeding.',
+  lead_active: 'An active ticket already exists. Search Outreach for the address.',
+  lead_blocked: 'This address has opted out.',
   ticket_pending: 'An email is awaiting confirmation. Do not resend.',
   ticket_recipient: 'The contact email changed. Refresh before continuing.',
   ticket_blocked: 'This address has opted out.',
   ticket_sequence: 'An offer sequence is already active. Pause it in Offers before emailing manually.',
-  ticket_assignee: 'Select an active teammate with Tickets access.',
+  ticket_assignee: 'Select an active teammate with Outreach access.',
   ticket_link: 'This email is already linked or unavailable.',
   ticket_closed: 'Reopen the ticket before making changes.',
   ticket_offer: 'Choose an offer belonging to this contact.',
@@ -36,8 +35,12 @@ export async function updateTicket(input: RequestData): Promise<Result> {
     if (invalid) return { ok: false, message: invalid }
     const { db, org, me, allowed } = await ticketSession(input.org)
     const cmd = input.command
-    const change = async (value: object): Promise<string> => checked(await db.rpc('gms_ticket_change', {
-      p_org: org, p_actor: me, p_ticket: input.ticket || null, p_version: input.revision ?? null, p_cmd: value
+    const mode = dotbotMode()
+    if (cmd.kind === 'promote' && mode !== 'enabled') throw new TicketError('Raw contacts are disabled.')
+    // New conversations must go through startLead with an organization-scoped raw ID.
+    if (cmd.kind === 'create') throw new TicketError('Choose a saved raw contact to start outreach.')
+    const change = async (value: object): Promise<string> => checked(await db.rpc(mode === 'enabled' ? 'gms_outreach_change' : 'gms_ticket_change', {
+      p_org: org, p_actor: me, p_ticket: input.ticket || null, p_version: input.revision ?? null, p_cmd: { ...value, outreach: mode === 'enabled' }
     }))
     let result: Result
     if (cmd.kind === 'send') {
@@ -48,7 +51,7 @@ export async function updateTicket(input: RequestData): Promise<Result> {
         reserve: change,
         send: sendEmail,
         finish: async (id, ok, provider) => {
-          checked(await db.rpc('gms_ticket_finish', { p_org: org, p_ticket: id, p_mail: cmd.key, p_ok: ok, p_provider: provider }))
+          checked(await db.rpc(mode === 'enabled' ? 'gms_outreach_finish' : 'gms_ticket_finish', { p_org: org, p_ticket: id, p_mail: cmd.key, p_ok: ok, p_provider: provider }))
         }
       })
       revalidatePath('/emails')

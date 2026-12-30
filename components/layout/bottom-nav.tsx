@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import type { LucideIcon } from 'lucide-react'
-import { Ticket, LayoutDashboard, Users, FileText, Mail, Building2, ListTodo, Sparkles } from 'lucide-react'
+import { Send, LayoutDashboard, Users, FileText, Mail, Building2, ListTodo, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { useFeaturePermissions, type Feature } from '@/lib/hooks/use-feature-permissions'
@@ -16,7 +16,7 @@ type BottomNavItem =
 const navigation: BottomNavItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, feature: 'dashboard' },
   { name: 'Clients', href: '/clients', icon: Users, feature: 'clients' },
-  { name: 'Tickets', href: '/tickets', icon: Ticket, feature: 'tickets' },
+  { name: 'Outreach', href: '/tickets', icon: Send, feature: 'tickets' },
   { name: 'Offers', href: '/offers', icon: FileText, feature: 'offers' },
   { name: 'Emails', href: '/emails', icon: Mail, feature: 'emails' },
   { name: 'Accounting', href: '/accounting', icon: Building2, badge: 'Beta', feature: 'accounting' },

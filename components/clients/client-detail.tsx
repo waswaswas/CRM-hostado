@@ -1058,7 +1058,7 @@ export function ClientDetail({
               <div className="min-w-0 overflow-x-auto overflow-y-hidden -mx-1 px-1 md:mx-0 md:px-0 [scrollbar-width:thin]">
                 <TabsList className="flex flex-nowrap w-max">
                   <TabsTrigger value="timeline" className="shrink-0">Timeline</TabsTrigger>
-                  {featureAccess.tickets && <TabsTrigger value="tickets" className="shrink-0">Tickets</TabsTrigger>}
+                  {featureAccess.tickets && <TabsTrigger value="tickets" className="shrink-0">Outreach</TabsTrigger>}
                   <TabsTrigger value="offers" className="shrink-0">Offers</TabsTrigger>
                   <TabsTrigger value="reminders" className="shrink-0">Reminders</TabsTrigger>
                 </TabsList>

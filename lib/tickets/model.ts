@@ -7,7 +7,7 @@ export type Member = { id: string; label: string }
 export type Contact = { id: string; name: string; company: string | null; email: string | null; phone: string | null }
 export type Ticket = {
   id: string; number: number; subject: string; service: string; status: Status
-  client_id: string; client: Contact; assigned_to: string; offer_id: string | null
+  client_id: string | null; raw_id?: string; client: Contact; assigned_to: string; offer_id: string | null
   revision: number; updated_at: string; outcome: string | null; pending_email_id: string | null
   reminder: { due_at: string; title: string } | null
 }
@@ -23,7 +23,7 @@ export type Detail = {
 export type Board = {
   organization: string; me: string; members: Member[]; tickets: Ticket[]
   canSend: boolean; canOffer: boolean; canClient: boolean; canRestore: boolean
-  selected?: Detail; preset?: Contact
+  selected?: Detail
 }
 export type Command =
   | {
@@ -35,7 +35,7 @@ export type Command =
   | { kind: 'note' | 'incoming' | 'call'; body: string }
   | { kind: 'remind'; due?: string; title?: string }
   | { kind: 'offer' | 'link'; ref: string }
-  | { kind: 'block' | 'restore'; address: string }
+  | { kind: 'block' | 'restore' | 'promote'; address: string }
   | { kind: 'send'; subject: string; body: string; address: string; key: string }
 export type RequestData = { org: string; ticket?: string; revision?: number; command: Command }
 export type Result = { ok: true; id: string } | { ok: false; message: string }
@@ -83,7 +83,7 @@ export function validate(data: RequestData) {
       break
     case 'offer': if (cmd.ref !== '' && !uuid(cmd.ref)) return 'Choose an offer.'; break
     case 'link': if (!uuid(cmd.ref)) return 'Choose an email.'; break
-    case 'restore': case 'block': if (!validAddress(cmd.address)) return 'Check the email address.'; break
+    case 'restore': case 'block': case 'promote': if (!validAddress(cmd.address)) return 'Check the email address.'; break
     case 'send':
       if (!validAddress(cmd.address) || !uuid(cmd.key) || !line(cmd.subject, 180) || !text(cmd.body))
         return 'Check the recipient, subject and message.'

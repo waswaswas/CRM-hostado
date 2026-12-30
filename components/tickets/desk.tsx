@@ -1,24 +1,27 @@
 'use client'
 
-import { useState, useEffect, useRef, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleCheck, Clock3, Inbox, Mail, MessageSquare, Phone, Plus, RefreshCw, Search, Send, X } from 'lucide-react'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { useState, useEffect, useRef } from 'react'
+import { Avatar, Popup } from './parts'
+import { FileSpreadsheet, ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleCheck, Clock3, Inbox, Mail, MessageSquare, Phone, Plus, RefreshCw, Search, Send } from 'lucide-react'
 import {
-  isDue, matches, normalize, outcomes, statuses, validAddress, validate,
-  type Ticket, type Board, type Contact, type Command, type Status, type RequestData, type Result
+  isDue, matches, outcomes, statuses, validAddress, validate,
+  type Ticket, type Board, type Command, type Status, type RequestData, type Result
 } from '@/lib/tickets/model'
+import { RawContacts, type RawApi, type RawDialog } from './dotbot/contacts'
 import './tickets.css'
 
 export type TicketApi = {
-  search: (org: string, query: string) => Promise<Contact[]>
+  raw?: RawApi
   save: (req: RequestData) => Promise<Result>
   open: (id?: string) => void
   refresh: () => void
   preview?: boolean
+  leadMode?: 'off' | 'preview' | 'enabled'
+  showClient?: (id: string) => void
 }
 const labels: Record<string, string> = {
   create: 'Opened',
+  promote: 'Clients',
   assign: 'Assigned to',
   status: 'Status changed',
   note: 'Internal note',
@@ -32,131 +35,33 @@ const labels: Record<string, string> = {
   sent: 'Sent',
   failed: 'Send failed',
 }
-const format = (iso: string) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+const sofiaTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Sofia', day: 'numeric', month: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function format(iso: string) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  // Safari and Node use different date/time separators. Keep the rendered text identical.
+  const parts = sofiaTime.formatToParts(date)
+  const { day, month, hour, minute } = Object.fromEntries(parts.map(({ type, value }) => [type, value] as const))
+  return `${Number(day)} ${months[Number(month) - 1]}, ${hour}:${minute}`
+}
 const who = (b: Board, id: string) => b.members.find(x => x.id === id)?.label || 'Former member'
 const short = (label: string) => label.split('@')[0].replace(/[._-]/g, ' ')
-function Avatar({ name }: { name: string }) {
-  const words = short(name).trim().split(/\s+/)
-  return <span aria-hidden className={'tk-avatar tone' + (name.charCodeAt(0) % 5)}>
-    {(words[0]?.slice(0, 1) + (words[1]?.slice(0, 1) || words[0]?.slice(1, 2))).toUpperCase()}
-  </span>
-}
 export function State({ value }: { value: Status }) { return <span className={'tk-state is-' + value}><i />{statuses[value]}</span> }
 function Members({ board }: { board: Board }) {
   return <>{board.members.map(m => <option key={m.id} value={m.id}>{m.label}{m.id === board.me ? ' (me)' : ''}</option>)}</>
 }
-function Popup({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  // Keep the dialog outside the size container, including in Safari.
-  const [target, setTarget] = useState<HTMLElement | null>(null)
-  useEffect(() => { setTarget(document.body) }, [])
-  if (!target) return null
-  return createPortal(<Dialog open onOpenChange={v => { if (!v) close() }}>
-    <DialogContent className="tk-pop sm:max-w-[540px]">
-      <div className="tk-row">
-        <DialogTitle>{title}</DialogTitle>
-        <button type="button" className="tk-icon" aria-label="Close dialog" onClick={close}><X size={18} /></button>
-      </div>
-      {children}
-    </DialogContent>
-  </Dialog>, target)
-}
 type Save = (c: Command, done?: () => void) => Promise<void>
 type PanelProps = { board: Board; api: TicketApi; save: Save; busy: boolean; error: string }
-function NewTicket({ board, api, save, busy, error, close }: PanelProps & { close: () => void }) {
-  const [picked, pick] = useState<Contact | undefined>(board.preset)
-  const [fresh, setFresh] = useState(false)
-  const [query, search] = useState('')
-  const [results, setResults] = useState<Contact[]>([])
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(false)
-  const [service, setService] = useState('')
-  const [subject, setSubject] = useState('')
-  const [email, setEmail] = useState('')
-  const similar = board.tickets.filter(t => picked && t.client_id === picked.id && t.status !== 'closed' && normalize(t.service) === normalize(service))
-  useEffect(() => {
-    if (fresh || picked) return
-    let cancelled = false
-    setLoading(true);
-    setFailed(false)
-    const timer = setTimeout(() => api.search(board.organization, query).then(rows => { if (!cancelled) setResults(rows) })
-      .catch(() => { if (!cancelled) setFailed(true) }).finally(() => { if (!cancelled) setLoading(false) }), 200)
-    return () => { clearTimeout(timer); cancelled = true }
-  }, [query, picked, fresh, board.organization, api.search])
-  return <Popup title="New ticket" close={close}>
-    <form
-      className="tk-form"
-      onSubmit={e => {
-        e.preventDefault()
-        const f = new FormData(e.currentTarget)
-        void save({
-          kind: 'create',
-          assigned: String(f.get('assigned')),
-          service,
-          subject,
-          clientId: picked?.id,
-          ...(fresh ? { name: String(f.get('name')), company: String(f.get('company')), email } : {}),
-          allowSimilar: similar.length > 0 && f.has('confirm')
-        }, close)
-      }}>
-      {picked ? <div className="tk-selected">
-        <Avatar name={picked.name} />
-        <div className="tk-grow"><b>{picked.name}</b><small>{picked.email || picked.phone}</small></div>
-        <button type="button" className="tk-text" onClick={() => pick(undefined)}>Change</button>
-      </div> :
-        fresh ? <>
-          <div className="tk-row">
-            <b>New presales contact</b>
-            <button type="button" className="tk-text" onClick={() => setFresh(false)}>Search GMS</button>
-          </div>
-          <label>Email<input type="email" required autoFocus value={email} onChange={e => setEmail(e.target.value)} /></label>
-          <div className="tk-pair">
-            <label>Name<input name="name" maxLength={160} placeholder="Optional" /></label>
-            <label>Company<input name="company" maxLength={160} placeholder="Optional" /></label>
-          </div>
-        </> : <>
-          <label>GMS contact
-            <input autoFocus placeholder="Search name, company, phone or email" value={query} onChange={e => search(e.target.value)} />
-          </label>
-          <div className="tk-results">
-            {loading ? 'Searching…' : failed ? 'Could not load contacts. Try again.' : !results.length ? 'No matching contacts.' : results.map(c =>
-              <button type="button" key={c.id} onClick={() => pick(c)}>
-                <Avatar name={c.name} />
-                <span><b>{c.name}</b><small>{[c.company, c.email, c.phone].filter(Boolean).join(' · ')}</small></span>
-              </button>)}
-          </div>
-          <button className="tk-text" type="button" onClick={() => { setFresh(true); setEmail(validAddress(query) ? query : '') }}>
-            <Plus size={15} /> Add a new contact
-          </button>
-        </>}
-      <label>Subject
-        <input required maxLength={180} placeholder="What are we discussing?" value={subject} onChange={e => setSubject(e.target.value)} />
-      </label>
-      <div className="tk-pair">
-        <label>Service
-          <input required list="tk-services" maxLength={90} value={service} onChange={e => setService(e.target.value)} placeholder="e.g. Hosting" />
-          <datalist id="tk-services">
-            {['Hosting', 'Website migration', 'Web development', 'Business email', 'Maintenance', 'SEO'].map(s => <option key={s}>{s}</option>)}
-          </datalist>
-        </label>
-        <label>Assignee<select name="assigned" defaultValue={board.me}><Members board={board} /></select></label>
-      </div>
-      {!!similar.length && <div className="tk-alert" key={similar[0].id}>
-        <button type="button" className="tk-text" onClick={() => api.open(similar[0].id)}>Open #
-          {similar[0].number} ·
-          {similar[0].subject}
-        </button>
-        <label className="tk-check"><input name="confirm" type="checkbox" required /> Create a separate conversation</label>
-      </div>}
-      {error && <p role="alert" className="tk-alert">{error}</p>}
-      <div className="tk-row">
-        <small>No email will be sent.</small>
-        <button className="tk-primary" disabled={busy || (!fresh && !picked)}>Create ticket <ChevronRight size={16} /></button>
-      </div>
-    </form>
-  </Popup>
-}
-function Queue({ board: b, api, create }: { board: Board; api: TicketApi; create: () => void }) {
-  const [query, setQuery] = useState(''), [view, setView] = useState('Open'), [assigned, setAssigned] = useState(''), [due, setDue] = useState('all'), [page, setPage] = useState(0)
+function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
+  const [dialog, show] = useState<RawDialog>(null)
+  const [count, setCount] = useState<number>()
+  const [reload, bump] = useState(0)
+  const [query, setQuery] = useState(''), [view, setView] = useState(api.raw ? 'Raw contacts' : 'Open'), [assigned, setAssigned] = useState(''), [due, setDue] = useState('all'), [page, setPage] = useState(0)
   const [now, setNow] = useState(() => new Date())
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(timer) }, [])
   const filters: Record<string, (t: Ticket) => boolean> = {
@@ -168,26 +73,34 @@ function Queue({ board: b, api, create }: { board: Board; api: TicketApi; create
     All: () => true
   }
   const base = b.tickets.filter(t => matches(t, query) && (!assigned || assigned === t.assigned_to) && isDue(t, due, now))
-  const rows = base.filter(filters[view])
+  const raw = view === 'Raw contacts'
+  const rows = raw ? [] : base.filter(filters[view])
   const pages = Math.max(1, Math.ceil(rows.length / 25)), index = Math.min(page, pages - 1)
   function reset() { setPage(0); setQuery(''); setAssigned(''); setDue('all'); setView('Open') }
   return <>
     <div className="tk-row tk-heading">
-      <h1>Tickets</h1>
+      <h1>Outreach</h1>
       <div className="tk-flex">
-        <button className="tk-icon" onClick={api.refresh} title="Refresh tickets" aria-label="Refresh tickets">
+        <button className="tk-icon" onClick={() => { bump(n => n+1); api.refresh() }} title="Refresh" aria-label="Refresh">
           <RefreshCw size={17} />
         </button>
-        {b.canClient && <button className="tk-primary" onClick={create}><Plus size={17} />New ticket</button>}
+        {api.leadMode !== 'off' && <a className="tk-secondary" href="/tickets/leads"><FileSpreadsheet size={16} />Import XLSX</a>}
+        {api.raw && <>
+          <button className="tk-secondary" onClick={() => { setView('Raw contacts'); show({ kind: 'add' }) }}><Plus size={16} />Add contact</button>
+          <button className="tk-primary" onClick={() => show({ kind: 'pick' })}><Plus size={17} />New ticket</button>
+        </>}
       </div>
     </div>
     <div className="tk-tabs">
+      {api.raw && <button aria-pressed={raw} onClick={() => setView('Raw contacts')}>Raw contacts<span>{count ?? '…'}</span></button>}
       {Object.entries(filters).map(([name, test]) => <button key={name} aria-pressed={view === name} onClick={() => { setView(name); setPage(0) }}>
         {name}
         <span>{base.filter(test).length}</span>
       </button>)}
     </div>
-    <section className="tk-panel">
+    {api.raw && <RawContacts api={api.raw} org={b.organization} canClient={b.canClient} active={raw}
+      open={api.open} dialog={dialog} show={show} setCount={setCount} refresh={api.refresh} reload={reload} />}
+    {!raw && <section className="tk-panel">
       <div className="tk-tools">
         <label className="tk-search">
           <Search size={16} />
@@ -215,7 +128,7 @@ function Queue({ board: b, api, create }: { board: Board; api: TicketApi; create
       {rows.slice(index * 25, index * 25 + 25).map(t => <button key={t.id} className="tk-grid tk-record" onClick={() => api.open(t.id)}>
         <span className="tk-person">
           <Avatar name={t.client.name} />
-          <span className="tk-grow"><b>{t.client.name}</b><small>{t.client.company || t.client.email || t.client.phone}</small></span>
+          <span className="tk-grow"><b>{t.client.name}</b><small>{!t.client_id && 'Raw · '}{t.client.company || t.client.email || t.client.phone}</small></span>
         </span>
         <span className="tk-subject"><b>{t.subject}</b><small>#{t.number} · {t.service}</small></span>
         <span><State value={t.status} /></span>
@@ -228,7 +141,7 @@ function Queue({ board: b, api, create }: { board: Board; api: TicketApi; create
       {!rows.length && <div className="tk-empty">
         <Inbox size={32} />
         <h2>{b.tickets.length ? 'No tickets match this view' : 'Start a conversation'}</h2>
-        {b.tickets.length ? <button className="tk-text" onClick={reset}>Reset filters</button> : b.canClient ? <button className="tk-text" onClick={create}>Create the first ticket</button> : <p>New conversations will appear here.</p>}
+        {b.tickets.length ? <button className="tk-text" onClick={reset}>Reset filters</button> : api.raw ? <button className="tk-text" onClick={() => setView('Raw contacts')}>View raw contacts</button> : <p>New conversations will appear here.</p>}
       </div>}
       <footer className="tk-row">
         <small>{rows.length} {rows.length === 1 ? 'ticket' : 'tickets'} · Sofia time</small>
@@ -243,7 +156,7 @@ function Queue({ board: b, api, create }: { board: Board; api: TicketApi; create
           </button>
         </div>}
       </footer>
-    </section>
+    </section>}
   </>
 }
 
@@ -265,7 +178,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
   const latest = [...d.events].reverse().find(e => ['sent', 'incoming', 'link'].includes(e.kind))
   return <>
     <div className="tk-row tk-heading">
-      <button className="tk-text" onClick={() => api.open()}><ArrowLeft size={16} />Tickets</button>
+      <button className="tk-text" onClick={() => api.open()}><ArrowLeft size={16} />Outreach</button>
       <div className="tk-flex">
         <button className="tk-icon" title="Refresh conversation" aria-label="Refresh conversation" onClick={api.refresh}>
           <RefreshCw size={16} />
@@ -314,7 +227,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
             }}>
             <div className="tk-modes">
               {([['note', 'Note', MessageSquare], ['send', 'Email', Send], ['incoming', 'Log reply', Mail], ['call', 'Call', Phone], ['link', 'Link email', Inbox]] as const).map(([k, label, Icon]) =>
-                !b.canSend && (k === 'link' || k === 'send') ? null : <button type="button" key={k} aria-pressed={k === mode} onClick={() => setMode(k)}><Icon size={14} />{label}</button>)}
+                (k === 'link' && !t.client_id) || (!b.canSend && (k === 'link' || k === 'send')) ? null : <button type="button" key={k} aria-pressed={k === mode} onClick={() => setMode(k)}><Icon size={14} />{label}</button>)}
             </div>
             {mode === 'link' ? <>{!d.emails.length ? <small>No unlinked emails in your GMS mailbox for this contact.</small> : <>
               <select name="mail" required aria-label="Choose a message">
@@ -352,10 +265,15 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
           <div className="tk-person">
             <Avatar name={c.name} />
             <div className="tk-grow"><b>{c.name}</b><small>{c.company}</small></div>
-            {b.canClient && !api.preview && <a aria-label="Open client" href={'/clients/' + c.id}><ArrowUpRight size={18} /></a>}
+            {t.client_id && b.canClient && !api.preview && <a aria-label="Open client" href={'/clients/' + c.id}><ArrowUpRight size={18} /></a>}
           </div>
           <p>{c.email || 'No email address'}</p>
           {c.phone && <p>{c.phone}</p>}
+          {!t.client_id ? <>
+            <small>Raw contact · Outreach only</small>
+            {b.canClient && <button className="tk-secondary" disabled={disabled || d.blocked || !validAddress(c.email)}
+              onClick={() => show('promote')}>Add to Clients</button>}
+          </> : api.showClient && <button className="tk-text" onClick={() => api.showClient?.(c.id)}>Open client</button>}
           {d.blocked && <b className="tk-late">Opted out</b>}
           {c.email && (!d.blocked || b.canRestore) && <button disabled={disabled} className="tk-text" onClick={() => show('block')}>
             {d.blocked ? 'Restore sales email' : 'Record email opt-out'}
@@ -385,7 +303,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
             {t.reminder && <button className="tk-text" disabled={disabled} onClick={() => void save({ kind: 'remind' })}><Check size={14} />Done</button>}
           </div>}
         </section>
-        {b.canOffer && <section>
+        {t.client_id && b.canOffer && <section>
           <h2>GMS offer</h2>
           {offer && <b>{offer.title} · {offer.status}</b>}
           {d.sequenceActive && <p className="tk-alert">Automatic emails are active.</p>}
@@ -402,6 +320,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
     {dialog && <Popup
       title={({
         send: api.preview ? 'Simulate sending' : 'Review email',
+        promote: 'Add to Clients',
         close: 'Close ticket',
         remind: 'Next follow-up',
         block: d.blocked ? 'Restore sales email' : 'Record opt-out'
@@ -413,13 +332,19 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
           e.preventDefault()
           const f = new FormData(e.currentTarget)
           if (dialog === 'send') void save({ kind: 'send', subject, body, address: reviewAddress, key }, after)
+          if (dialog === 'promote') void save({ kind: 'promote', address: c.email! }, close)
           if (dialog === 'block') void save({ kind: d.blocked ? 'restore' : 'block', address: c.email! }, close)
           if (dialog === 'close') void save({ kind: 'status', status: 'closed', outcome: String(f.get('outcome')) }, close)
           if (dialog === 'remind') void save({ kind: 'remind', due: new Date(String(f.get('due'))).toISOString(), title: String(f.get('title')) }, close)
         }}>
         {dialog === 'send' && <><small>To · {reviewAddress}</small><b>{subject}</b><p className="tk-preview">{body}</p>
           {(latest?.kind === 'sent' || latest?.direction === 'outbound') && <p className="tk-alert">The last message was sent by your team.</p>}
+          {!t.client_id && <label className="tk-check"><input type="checkbox" required />I checked the recipient and eligibility for outreach.</label>}
           {api.preview && <small>Demo only. No email will leave this browser.</small>}</>}
+        {dialog === 'promote' && <>
+          <p>Move <b>{c.name}</b> ({c.email}) to Clients as <b>Presales</b>?</p>
+          <small>The ticket and its history will follow. If one profile already matches this email, we will link it and keep its current type. No email will be sent.</small>
+        </>}
         {dialog === 'block' && <p>
           {d.blocked ? 'Allow sales email again for ' : 'Stop sales emails and ticket follow-ups across this organization for '}
           <b>{c.email}</b>?
@@ -450,7 +375,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
   </>
 }
 export function Desk({ board, api }: { board: Board; api: TicketApi }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [creating, create] = useState(!!board.preset)
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const lock = useRef(false)
   const [notice, setNotice] = useState('')
   useEffect(() => {
@@ -468,20 +393,16 @@ export function Desk({ board, api }: { board: Board; api: TicketApi }) {
     setNotice('')
     try {
       const result = await api.save(req)
-      if (!result.ok) { setError(result.message); if (command.kind !== 'create') api.refresh(); return }
+      if (!result.ok) { setError(result.message); api.refresh(); return }
       done?.()
-      if (command.kind === 'create') api.open(result.id)
-      else {
-        api.refresh();
-        setNotice(command.kind === 'send' ? (api.preview ? 'Email simulated' : 'Email sent') : 'Saved')
-      }
+      api.refresh()
+      setNotice(command.kind === 'send' ? (api.preview ? 'Email simulated' : 'Email sent') : 'Saved')
     } catch { setError('Could not confirm the change. Refresh before trying again.') }
     finally { lock.current = false; setBusy(false) }
   }
   const props = { board, api, save, busy, error }
   return <div className="tk" aria-busy={busy}>
     {notice && <div role="status" className="tk-notice"><Check size={16} />{notice}</div>}
-    {board.selected ? <Conversation {...props} /> : <Queue board={board} api={api} create={() => { setError(''); create(true) }} />}
-    {creating && !board.selected && <NewTicket {...props} close={() => { if (!busy) { create(false); setError(''); if (board.preset) api.open() } }} />}
+    {board.selected ? <Conversation {...props} /> : <Queue board={board} api={api} />}
   </div>
 }
