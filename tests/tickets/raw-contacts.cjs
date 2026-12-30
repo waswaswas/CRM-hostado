@@ -83,7 +83,7 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
   const counts=()=>one('select (select count(*) from clients) clients,(select count(*) from tickets) tickets,(select count(*) from emails) emails')
   try {
     await db.exec('create role gms_local superuser login; set role gms_local;')
-    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql']) await db.exec(read(f))
+    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql','supabase/migration_outreach_templates.sql','supabase/migration_outreach_signatures.sql']) await db.exec(read(f))
     await query('insert into auth.users values($1),($2)',[actor,staff])
     await db.exec('set role service_role;')
     await query('insert into organizations(id) values($1),($2)',[org,other])
@@ -182,7 +182,7 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
     const actions=load('app/actions/dotbot.ts',{...shared,'@/lib/tickets/dotbot/leads':leads})
     const recipients=[]
     const {updateTicket}=load('app/actions/tickets.ts',{...shared,
-      '@/lib/tickets/send':load('lib/tickets/send.ts',{'./model':model}),
+      '@/lib/tickets/send':load('lib/tickets/send.ts',{'./model':model,'./signature':load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})}),
       '@/lib/organization-mail':{getOrganizationEmailConfigForSendingById:async()=>({config:{from:{name:'Demo',email:'demo@local.example'}}})},
       '@/lib/email-provider':{sendEmail:async msg=>{recipients.push(msg.to);return {success:true,messageId:'mock'}}}
     })
@@ -243,7 +243,32 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
     assert.equal((await list(manualEntry.email,'all')).total,0)
     assert.equal((await one('select client_type from clients where id=$1',[result.id])).client_type,'presales')
     assert.deepEqual(recipients,[synthetic.business_email])
+    // A soft-deleted client and its old raw conversion must not block a fresh conversation.
+    await query('update clients set is_deleted=true where id=$1',[result.id])
+    const fresh=await actions.manageRaw(org,null,null,manualEntry)
+    assert.equal(fresh.ok,true)
+    const lang={kind:'language',language:'INT'}
+    assert.equal((await actions.manageRaw(org,fresh.id,1,{...lang,language:'EN'})).ok,false)
+    await assert.rejects(manage({id:fresh.id,revision:1},lang,actor,other),/lead_missing/)
+    assert.equal((await actions.manageRaw(org,fresh.id,1,lang)).ok,true)
+    assert.equal((await actions.manageRaw(org,fresh.id,1,{...lang,language:'BG'})).ok,false)
+    const eligible=(await list(manualEntry.email,'eligible')).rows[0]
+    assert.equal(eligible.outreach_language,'INT')
+    const newTicket=await open(eligible)
+    await change(newTicket,1,{kind:'promote',address:manualEntry.email})
+    const converted=await one('select client_id from tickets where id=$1',[newTicket])
+    assert.notEqual(converted.client_id,result.id)
+    assert.equal((await one('select is_deleted from clients where id=$1',[result.id])).is_deleted,true)
+    assert.equal((await actions.manageRaw(org,null,null,manualEntry)).ok,false)
+    await query('update clients set is_deleted=true where id=$1',[converted.client_id])
+    const again=await actions.manageRaw(org,null,null,manualEntry)
+    assert.equal(again.ok,true)
+    assert.equal((await actions.manageRaw(org,again.id,1,direct)).ok,true)
+    for (let slot=1;slot<=5;slot++) await query("insert into outreach_templates(organization_id,owner_id,slot,language,name,subject,body) values($1,$2,$3,'BG',$4,'Hello','Text')",[org,actor,slot,'Name '+slot])
+    await assert.rejects(query("insert into outreach_templates(organization_id,owner_id,slot,language,name,subject,body) values($1,$2,6,'INT','Extra','Hi','Text')",[org,actor]),/check constraint/)
+    await query("insert into outreach_templates(organization_id,owner_id,slot,language,name,subject,body) values($1,$2,1,'INT','Name 1','Hi','Text'),($3,$4,1,'INT','Name 1','Hi','Text')",[org,staff,other,actor])
     await db.exec('set role authenticated;')
+    await assert.rejects(query('select * from outreach_templates'),/permission denied/)
     await assert.rejects(manage(first,direct),/permission denied/)
     await assert.rejects(query('select * from ticket_leads'),/permission denied/)
     await assert.rejects(list(),/permission denied/)
@@ -281,4 +306,165 @@ test('browser reader handles compressed and uncompressed xlsx, shared strings, h
     await assert.rejects(reader.readWorkbook(new ArrayBuffer(16)),/xlsx/)
     await assert.rejects(reader.readWorkbook(new ArrayBuffer(reader.maxBytes+1)),/too large/)
   } finally { global.DOMParser=previous;dom.window.close() }
+})
+
+test('contact language, personalized templates, sender signature and simulated delivery', async()=>{
+  const {checkDraft,personalize}=load('lib/tickets/templates.ts')
+  const {deliver}=load('lib/tickets/send.ts',{'./model':model,'./signature':load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})})
+  assert.equal(model.outreachLanguage({market:'INTL'}),'INT')
+  assert.equal(model.outreachLanguage({market:'INT',outreach_language:'BG'}),'BG')
+  assert.equal(model.outreachLanguage({}),'BG')
+  const draft={name:'Demo',language:'BG',subject:'{{service}} · {{company}}',body:'{{greeting}}\n\nТест'}
+  const ticket={client:{name:'Мария Демо',company:'A & B'},service:'Hosting'}
+  assert.equal(checkDraft(draft),undefined)
+  for(const item of [{body:'{{typo}}'},{language:'DE'},{name:''},{subject:'Line\n2'},{body:'a'.repeat(20001)}])
+    assert.ok(checkDraft({...draft,...item}))
+  assert.equal(personalize({...draft,language:'INT'},ticket).body,'Hello Мария Демо,\n\nТест')
+  assert.equal(personalize(draft,{...ticket,recipientName:''}).body,'Здравейте,\n\nТест')
+  const mail=personalize(draft,ticket)
+  assert.equal(mail.subject,'Hosting · A & B')
+  const body=mail.body+'\n\nAlex <Team>'
+  assert.equal(body,'Здравейте, Мария Демо,\n\nТест\n\nAlex <Team>')
+  const sent=[]
+  const result=await deliver({kind:'send',subject:mail.subject,body,address:'demo@example.test',key:id()},{
+    config:{from:{name:'Team',email:'team@example.test'}},reserve:async()=>id(),
+    send:async msg=>{sent.push(msg);return {success:true}},finish:async()=>{}
+  })
+  assert.equal(result.ok,true)
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].text,body)
+  assert.match(sent[0].html,/Alex &lt;Team&gt;/)
+})
+
+test('personal template API scopes every read and write to the session, checks revisions and caps slots',async()=>{
+  const {createClient}=require('@supabase/supabase-js')
+  const org=id(),me=id(),other=id(),user=id(),key=id()
+  const draft={name:'One',language:'BG',subject:'Hosting',body:'{{greeting}}'}
+  const requests=[]
+  let slots=0
+  // Capture real PostgREST requests without allowing a connection.
+  const db=createClient('https://example.invalid','local-test',{
+    auth:{persistSession:false,autoRefreshToken:false},
+    global:{fetch:async(url,init)=>{
+      const u=new URL(url),table=u.pathname.split('/').pop()
+      const method=init.method,query=Object.fromEntries(u.searchParams)
+      const body=init.body && JSON.parse(init.body)
+      requests.push({table,method,query,body})
+      let data=[]
+      if(table==='gms_ticket_allowed') data=true
+      if(table==='outreach_templates'){
+        if(method==='GET') data=Array.from({length:slots},(_,i)=>({slot:i+1}))
+        else if(method==='POST') data={id:key}
+        else if(query.revision==='eq.1' && query.id==='eq.'+key) data={id:key}
+        else return new Response(JSON.stringify({code:'PGRST116',details:'The result contains 0 rows',message:'No matching row'}),{status:406})
+      }
+      return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
+    }}
+  })
+  const server=load('lib/tickets/server.ts',{
+    'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>db},
+    '@/lib/supabase/server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:{id:me}}})}})},
+    '@/app/actions/organizations':{getCurrentOrganizationId:async()=>org},'./model':model
+  })
+  const {changeTemplate}=load('app/actions/outreach-templates.ts',{
+    'next/cache':{revalidatePath(){}},'@/lib/tickets/model':model,
+    '@/lib/tickets/server':{...server,dotbotMode:()=> 'enabled'},
+    '@/lib/tickets/signature':load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')}),
+    '@/lib/tickets/templates':load('lib/tickets/templates.ts')
+  })
+  const add={kind:'add',draft:{...draft,owner_id:user,organization_id:other,slot:10}}
+  const edit={kind:'edit',draft,id:key,revision:1}
+  assert.equal((await changeTemplate(other,me,add)).ok,false)
+  assert.equal((await changeTemplate(org,user,edit)).ok,false)
+  assert.equal(requests.filter(r=>r.table==='outreach_templates').length,0)
+  assert.deepEqual((await server.board(undefined,true)).library.templates,[])
+  assert.equal((await changeTemplate(org,me,{kind:'add',draft:{...draft,signature_id:id()}})).ok,false)
+  assert.equal((await changeTemplate(org,me,{kind:'add',draft:{...draft,signature_html:'<script>test()</script>'}})).ok,false)
+  assert.equal((await changeTemplate(org,me,add)).ok,true)
+  assert.equal((await changeTemplate(org,me,edit)).ok,true)
+  assert.equal((await changeTemplate(org,me,{...edit,revision:2})).ok,false)
+  assert.equal((await changeTemplate(org,me,{kind:'delete',id:key,revision:1})).ok,true)
+  assert.equal((await changeTemplate(org,me,{kind:'delete',id:key,revision:2})).ok,false)
+  slots=5
+  assert.equal((await changeTemplate(org,me,add)).ok,false)
+  const personal=requests.filter(r=>['outreach_templates','email_signatures'].includes(r.table))
+  assert.equal(personal.filter(r=>r.method==='POST').length,1)
+  assert.ok(personal.some(r=>r.table==='email_signatures'))
+  for(const r of personal){
+    if(r.method==='POST') assert.deepEqual(r.body,{...draft,owner_id:me,organization_id:org,slot:1,signature_id:null,signature_html:null})
+    else {
+      assert.equal(r.query.owner_id,'eq.'+me)
+      assert.equal(r.query.organization_id,'eq.'+org)
+      if(r.method!=='GET') assert.equal(r.query.id,'eq.'+key)
+    }
+  }
+})
+
+test('HTML signatures use the same safe preview, archive, plaintext alternative and SMTP body',async()=>{
+  const signature=load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})
+  const {deliver}=load('lib/tickets/send.ts',{'./model':model,'./signature':signature})
+  const signatureHtml='<HTML><head><title>ignored</title></head><body><table><tr><td style="color:#1297f0;position:fixed"><strong>Alex</strong><br><a href="mailto:test@example.test">Contact</a><img width="132" src="https://example.test/logo.png" onerror="bad()"></td></tr></table><script>bad()</script><a href="javascript:bad()">Link</a></body></HTML>'
+  const body='Hello <team>'
+  const preview=signature.renderMail(body,signatureHtml)
+  assert.match(preview.html,/Hello &lt;team&gt;/)
+  assert.match(preview.html,/color:#1297f0/)
+  assert.match(preview.html,/width="132"/)
+  assert.match(preview.html,/mailto:test@example.test/)
+  assert.doesNotMatch(preview.html,/position|script|onerror|bad\(|ignored/)
+  assert.match(preview.text,/Alex\nContact/)
+  assert.equal(signature.renderMail(body,'').html,model.emailHtml(body))
+  assert.equal(signature.renderMail(body,'').text,body)
+  const sent=[],stored=[]
+  const result=await deliver({kind:'send',subject:'Demo',body,address:'demo@example.test',key:id(),signatureHtml},{
+    config:{from:{name:'Team',email:'team@example.test'}},reserve:async cmd=>{stored.push(cmd);return id()},
+    send:async msg=>{sent.push(msg);return {success:true}},finish:async()=>{}
+  })
+  assert.equal(result.ok,true)
+  assert.equal(sent[0].html,preview.html)
+  assert.equal(sent[0].text,preview.text)
+  assert.equal(stored[0].html,preview.html)
+  assert.equal(stored[0].body,preview.text)
+})
+
+test('sent HTML is scoped to the outbound ticket event and sanitized separately from delivery',async()=>{
+  const {createClient}=require('@supabase/supabase-js')
+  const org=id(),me=id(),ticket=id(),mail=id()
+  const original='<div>Hello &amp; welcome</div><table><tr><td><strong>Alex</strong><img src="https://example.test/mark.png" onerror="bad()"></td></tr></table><script>bad()</script>'
+  const row={id:mail,organization_id:org,client_id:null,body_text:'Hello & welcome Alex',body_html:original,direction:'outbound',is_deleted:false}
+  const record={kind:'sent',email_id:mail,mail:row}
+  let requested=false
+  const db=createClient('https://example.invalid','local-test',{
+    auth:{persistSession:false,autoRefreshToken:false},
+    global:{fetch:async url=>{
+      const u=new URL(url),table=u.pathname.split('/').pop()
+      let data=[]
+      if(table==='gms_ticket_allowed') data=true
+      if(table==='tickets' && u.searchParams.has('raw.organization_id'))
+        data=[{id:ticket,client_id:null,raw:{id:id(),contact_name:'Alex',email:'alex@example.test',data:{}}}]
+      if(table==='ticket_events'){
+        requested=u.searchParams.get('select').includes('body_html') && u.searchParams.get('organization_id')==='eq.'+org
+        data=[record,{...record,kind:'link'},...[
+          {direction:'inbound'},{is_deleted:true},{organization_id:id()},{client_id:id()},{id:id()},{body_html:null}
+        ].map(fields=>({...record,mail:{...row,...fields}}))]
+      }
+      return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}})
+    }}
+  })
+  const server=load('lib/tickets/server.ts',{
+    'server-only':{},'@/lib/supabase/admin':{createAdminClient:()=>db},
+    '@/lib/supabase/server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:{id:me}}})}})},
+    '@/app/actions/organizations':{getCurrentOrganizationId:async()=>org},'./model':model
+  })
+  const {selected}=await server.board(ticket,true)
+  assert.ok(requested)
+  assert.equal(selected.events[0].sentHtml,original)
+  assert.equal(selected.events[0].body,row.body_text)
+  assert.ok(selected.events.slice(1).every(event=>!event.sentHtml))
+  const {cleanSentEmail}=load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})
+  const safe=cleanSentEmail(selected.events[0].sentHtml)
+  assert.match(safe,/Hello &amp; welcome/)
+  assert.match(safe,/<strong>Alex<\/strong><img src="https:\/\/example.test\/mark.png"/)
+  assert.doesNotMatch(safe,/script|onerror|bad\(/)
+  assert.equal(cleanSentEmail('<script>bad()</script>'),'')
+  assert.match(cleanSentEmail('<div>'+'a'.repeat(25000)+'</div>'+original),/mark.png/)
 })

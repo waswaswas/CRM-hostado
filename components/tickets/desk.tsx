@@ -8,12 +8,18 @@ import {
   type Ticket, type Board, type Command, type Status, type RequestData, type Result
 } from '@/lib/tickets/model'
 import { RawContacts, type RawApi, type RawDialog } from './dotbot/contacts'
+import { Templates, TemplatePicker } from './templates'
+import { renderMail } from '@/lib/tickets/signature'
+import { EmailPreview, SentMessage, SignatureField, selectedSignature } from './signature'
+import { personalize, type SignatureChoice, type Template } from '@/lib/tickets/templates'
 import './tickets.css'
 
 export type TicketApi = {
   raw?: RawApi
   save: (req: RequestData) => Promise<Result>
-  open: (id?: string) => void
+  open: (id?: string, template?: string) => void
+  changeTemplate?: typeof import('@/app/actions/outreach-templates').changeTemplate
+  templateId?: string | null
   refresh: () => void
   preview?: boolean
   leadMode?: 'off' | 'preview' | 'enabled'
@@ -74,7 +80,8 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
   }
   const base = b.tickets.filter(t => matches(t, query) && (!assigned || assigned === t.assigned_to) && isDue(t, due, now))
   const raw = view === 'Raw contacts'
-  const rows = raw ? [] : base.filter(filters[view])
+  const templates = view === 'Templates'
+  const rows = raw || templates ? [] : base.filter(filters[view])
   const pages = Math.max(1, Math.ceil(rows.length / 25)), index = Math.min(page, pages - 1)
   function reset() { setPage(0); setQuery(''); setAssigned(''); setDue('all'); setView('Open') }
   return <>
@@ -93,6 +100,7 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
     </div>
     <div className="tk-tabs">
       {api.raw && <button aria-pressed={raw} onClick={() => setView('Raw contacts')}>Raw contacts<span>{count ?? '…'}</span></button>}
+      {api.changeTemplate && <button aria-pressed={templates} onClick={() => setView('Templates')}>Templates<span>{b.library?.templates.length ?? '–'}</span></button>}
       {Object.entries(filters).map(([name, test]) => <button key={name} aria-pressed={view === name} onClick={() => { setView(name); setPage(0) }}>
         {name}
         <span>{base.filter(test).length}</span>
@@ -100,7 +108,11 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
     </div>
     {api.raw && <RawContacts api={api.raw} org={b.organization} canClient={b.canClient} active={raw}
       open={api.open} dialog={dialog} show={show} setCount={setCount} refresh={api.refresh} reload={reload} />}
-    {!raw && <section className="tk-panel">
+    {templates && <Templates board={b} api={api} showRaw={template => {
+      setView('Raw contacts')
+      show({ kind: 'pick', template })
+    }} />}
+    {!raw && !templates && <section className="tk-panel">
       <div className="tk-tools">
         <label className="tk-search">
           <Search size={16} />
@@ -162,14 +174,37 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
 
 function Conversation({ board: b, api, save, busy, error }: PanelProps) {
   const d = b.selected!, t = d.ticket, c = t.client, closed = t.status === 'closed'
-  const [dialog, show] = useState(''), [mode, setMode] = useState<'note' | 'send' | 'incoming' | 'call' | 'link'>('note')
-  const [bodies, setBodies] = useState<Record<string, string>>({})
-  const [subject, setSubject] = useState(t.subject)
+  const initial = b.canSend && b.library?.templates.find(item => item.id === api.templateId)
+  const draft = initial ? personalize(initial,t) : undefined
+  const [active, setActive] = useState(initial ? initial.id : '')
+  const [signatureChoice, chooseSignature] = useState<SignatureChoice>(initial || {})
+  const [includeSignature, include] = useState(true)
+  const [previewMail, togglePreview] = useState(false)
+  const signatures = b.library?.signatures || []
+  const signatureHtml = includeSignature && b.library ? selectedSignature(signatureChoice,signatures) : ''
+  const [dialog, show] = useState(''), [mode, setMode] = useState<'note' | 'send' | 'incoming' | 'call' | 'link'>(initial ? 'send' : 'note')
+  const [bodies, setBodies] = useState<Record<string, string>>({ send: draft?.body || '' })
+  const [subject, setSubject] = useState(draft?.subject || t.subject)
   const [key, setKey] = useState('')
   const [reviewAddress, setReviewAddress] = useState('')
   const body = bodies[mode] || ''
+  const [review, setReview] = useState({ subject: '', body: '', signatureHtml: '' })
+  const outgoing = mode === 'send' ? renderMail(body,signatureHtml) : null
+  const badSignature = !!b.library && includeSignature && (!signatureHtml || signatureHtml.length > 24000 || !!outgoing?.invalid)
+  const tooLong = mode === 'send' && ((outgoing?.text.length || 0) > 20000 || subject.length > 180)
+  function applyTemplate(item: Template) {
+    const next = personalize(item,t)
+    chooseSignature(item)
+    setActive(item.id)
+    setSubject(next.subject)
+    setBodies({ ...bodies, send: next.body })
+  }
   const close = () => show('')
-  const after = () => { setBodies({ ...bodies, [mode]: '' }); close() }
+  const after = () => {
+    setBodies({ ...bodies, [mode]: '' })
+    if (mode === 'send') { setActive(''); setSubject(t.subject); chooseSignature({}); include(true); togglePreview(false); setReview({ subject: '', body: '', signatureHtml: '' }) }
+    close()
+  }
   const disabled = busy || !!t.pending_email_id
   const reason = !b.canSend ? 'Emails permission required.' : !validAddress(c.email) ? 'Add an email address to this contact first.' : d.blocked ? 'This contact has opted out.' : d.sequenceActive ? 'Pause the active offer sequence in Offers before emailing manually.' : ''
   const timeline = useRef<HTMLDivElement>(null)
@@ -206,7 +241,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
               </div>
               <small>{labels[e.kind]}{e.address ? ' · ' + e.address : ''}</small>
               {e.subject && <strong>{e.subject}</strong>}
-              <p>{e.body}</p>
+              {e.sentHtml ? <SentMessage source={e.sentHtml} text={e.body} /> : <p>{e.body}</p>}
             </article> :
               <div key={e.id} className="tk-activity">
                 <Check size={13} />
@@ -221,7 +256,11 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
             className="tk-composer"
             onSubmit={e => {
               e.preventDefault()
-              if (mode === 'send') { setKey(crypto.randomUUID()); setReviewAddress(c.email || ''); show('send') }
+              if (mode === 'send') {
+                if (reason || tooLong || badSignature || !body.trim() || !subject.trim()) return
+                setReview({ subject, body, signatureHtml })
+                setKey(crypto.randomUUID()); setReviewAddress(c.email || ''); show('send')
+              }
               else if (mode === 'link') void save({ kind: 'link', ref: String(new FormData(e.currentTarget).get('mail')) }, after)
               else void save({ kind: mode, body }, after)
             }}>
@@ -235,7 +274,12 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
                 {d.emails.map(m => <option key={m.id} value={m.id}>{m.sent_at ? format(m.sent_at) : ''} · {m.direction} · {m.subject}</option>)}
               </select>
               <small>The team will see this email in the ticket.</small></>}</> : <>
-              {mode === 'send' && (reason ? <p className="tk-alert">{reason}</p> : <><small>To · {c.email}</small><input aria-label="Subject" required maxLength={180} value={subject} onChange={e => setSubject(e.target.value)} /></>)}
+              {mode === 'send' && (reason ? <p className="tk-alert">{reason}</p> : <>
+                <small>To · {c.email}{t.language && ' · ' + (t.language === 'BG' ? 'BG · Bulgarian' : 'INT · English')}</small>
+                {b.library && <TemplatePicker library={b.library} ticket={t} active={active} apply={applyTemplate} dirty={!!body || subject !== t.subject} />}
+                {b.library === null && <small>Personal templates are unavailable. You can still write an email.</small>}
+                <input aria-label="Subject" required maxLength={180} value={subject} onChange={e => setSubject(e.target.value)} />
+              </>)}
               {!(mode === 'send' && reason) && <textarea
                 aria-label="Message"
                 value={body}
@@ -249,12 +293,22 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
                   incoming: 'Record the customer’s reply…',
                   call: 'What did you discuss?'
                 }[mode]} />}
+              {mode === 'send' && !reason && b.library && <>
+                <div className="tk-row">
+                  <label className="tk-include"><input type="checkbox" checked={includeSignature} onChange={e => include(e.target.checked)} />Include signature</label>
+                  <button type="button" className="tk-secondary" aria-pressed={previewMail} onClick={() => togglePreview(!previewMail)}>{previewMail ? 'Hide preview' : 'Preview'}</button>
+                </div>
+                {includeSignature && <SignatureField signatures={signatures} choice={signatureChoice} change={chooseSignature} />}
+                {badSignature && <small role="alert">Choose a valid signature or turn off Include signature for this email.</small>}
+                {previewMail && <EmailPreview body={body} signatureHtml={signatureHtml} />}
+                {tooLong && <p className="tk-alert" role="alert">Shorten the subject to 180 characters and the message with signature to 20,000.</p>}
+              </>}
             </>}
             <div className="tk-row">
               <small>
                 {mode === 'send' ? api.preview ? 'Simulation only' : 'One recipient only' : mode === 'incoming' ? 'Pauses linked offer follow-ups' : 'Visible to the team'}
               </small>
-              <button disabled={busy || (mode === 'send' && !!reason) || (mode === 'link' ? !d.emails.length : !body.trim())} className="tk-primary">
+              <button disabled={busy || (mode === 'send' && (!!reason || tooLong || badSignature || !subject.trim())) || (mode === 'link' ? !d.emails.length : !body.trim())} className="tk-primary">
                 {{ note: 'Add note', incoming: 'Log reply', call: 'Log call', link: 'Link email', send: 'Review email' }[mode]}
               </button>
             </div>
@@ -317,7 +371,7 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
         </section>}
       </aside>
     </div>
-    {dialog && <Popup
+    {dialog && <Popup wide={dialog === 'send'}
       title={({
         send: api.preview ? 'Simulate sending' : 'Review email',
         promote: 'Add to Clients',
@@ -331,13 +385,13 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
         onSubmit={e => {
           e.preventDefault()
           const f = new FormData(e.currentTarget)
-          if (dialog === 'send') void save({ kind: 'send', subject, body, address: reviewAddress, key }, after)
+          if (dialog === 'send') void save({ kind: 'send', ...review, address: reviewAddress, key }, after)
           if (dialog === 'promote') void save({ kind: 'promote', address: c.email! }, close)
           if (dialog === 'block') void save({ kind: d.blocked ? 'restore' : 'block', address: c.email! }, close)
           if (dialog === 'close') void save({ kind: 'status', status: 'closed', outcome: String(f.get('outcome')) }, close)
           if (dialog === 'remind') void save({ kind: 'remind', due: new Date(String(f.get('due'))).toISOString(), title: String(f.get('title')) }, close)
         }}>
-        {dialog === 'send' && <><small>To · {reviewAddress}</small><b>{subject}</b><p className="tk-preview">{body}</p>
+        {dialog === 'send' && <><div className="tk-mail-subject"><small>To · {reviewAddress}</small><b>{review.subject}</b></div><EmailPreview body={review.body} signatureHtml={review.signatureHtml} />
           {(latest?.kind === 'sent' || latest?.direction === 'outbound') && <p className="tk-alert">The last message was sent by your team.</p>}
           {!t.client_id && <label className="tk-check"><input type="checkbox" required />I checked the recipient and eligibility for outreach.</label>}
           {api.preview && <small>Demo only. No email will leave this browser.</small>}</>}

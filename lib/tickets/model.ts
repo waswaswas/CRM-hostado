@@ -5,7 +5,12 @@ export const outcomes = ['Accepted', 'Declined', 'No response', 'Other'] as cons
 export type Status = keyof typeof statuses
 export type Member = { id: string; label: string }
 export type Contact = { id: string; name: string; company: string | null; email: string | null; phone: string | null }
+export type Language = 'BG' | 'INT'
+export function outreachLanguage(data: { outreach_language?: Language | null; market?: string }) {
+  return data.outreach_language ?? (/^INTL?$/i.test(data.market?.trim() || '') ? 'INT' : 'BG')
+}
 export type Ticket = {
+  language?: Language; recipientName?: string
   id: string; number: number; subject: string; service: string; status: Status
   client_id: string | null; raw_id?: string; client: Contact; assigned_to: string; offer_id: string | null
   revision: number; updated_at: string; outcome: string | null; pending_email_id: string | null
@@ -13,7 +18,7 @@ export type Ticket = {
 }
 export type Entry = {
   id: string; created_at: string; actor_id: string; kind: string; body: string
-  email_id?: string | null; subject?: string; address?: string; direction?: string
+  email_id?: string | null; subject?: string; address?: string; direction?: string; sentHtml?: string
 }
 export type OfferRef = { id: string; title: string; status: string; active: boolean; canOpen: boolean }
 export type Detail = {
@@ -21,6 +26,7 @@ export type Detail = {
   emails: { id: string; subject: string; direction: string; sent_at: string }[]
 }
 export type Board = {
+  library?: import('./templates').Library | null
   organization: string; me: string; members: Member[]; tickets: Ticket[]
   canSend: boolean; canOffer: boolean; canClient: boolean; canRestore: boolean
   selected?: Detail
@@ -36,7 +42,7 @@ export type Command =
   | { kind: 'remind'; due?: string; title?: string }
   | { kind: 'offer' | 'link'; ref: string }
   | { kind: 'block' | 'restore' | 'promote'; address: string }
-  | { kind: 'send'; subject: string; body: string; address: string; key: string }
+  | { kind: 'send'; subject: string; body: string; address: string; key: string; signatureHtml?: string }
 export type RequestData = { org: string; ticket?: string; revision?: number; command: Command }
 export type Result = { ok: true; id: string } | { ok: false; message: string }
 export const uuid = (x: unknown): x is string =>
@@ -85,6 +91,7 @@ export function validate(data: RequestData) {
     case 'link': if (!uuid(cmd.ref)) return 'Choose an email.'; break
     case 'restore': case 'block': case 'promote': if (!validAddress(cmd.address)) return 'Check the email address.'; break
     case 'send':
+      if (cmd.signatureHtml !== undefined && (typeof cmd.signatureHtml !== 'string' || cmd.signatureHtml.length > 24000 || cmd.signatureHtml.includes('\0'))) return 'Check the HTML signature.'
       if (!validAddress(cmd.address) || !uuid(cmd.key) || !line(cmd.subject, 180) || !text(cmd.body))
         return 'Check the recipient, subject and message.'
       break

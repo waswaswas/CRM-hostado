@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { line, validBatch, type Lead, type SavedLead, type Source } from '@/lib/tickets/dotbot/leads'
 import { checked, ticketSession, TicketError, dotbotMode } from '@/lib/tickets/server'
-import { uuid, validAddress, normalize } from '@/lib/tickets/model'
+import { uuid, validAddress, normalize, type Language } from '@/lib/tickets/model'
 
 async function access(org: string) {
   if (dotbotMode() !== 'enabled' || !uuid(org)) throw new TicketError('This preview cannot access saved leads.')
@@ -18,7 +18,7 @@ function failure(e: unknown) {
     ticket_recipient: 'Check the contact email and try again.',
     ticket_forbidden: 'You also need Clients access to convert a contact.',
     ticket_ambiguous: 'Review duplicate or archived client records first.',
-    lead_conflict: 'Review duplicate or archived GMS contacts before proceeding.',
+    lead_conflict: 'Review duplicate active clients before proceeding.',
     lead_active: 'This address has an open ticket. Search Outreach by email.',
     lead_missing: 'Lead unavailable. Refresh the list.',
     lead_blocked: 'This recipient has opted out.',
@@ -64,13 +64,16 @@ type ContactFields = { name: string; company: string; email: string; phone: stri
 export type RawChange =
   | ({ kind: 'add' | 'edit' } & ContactFields)
   | { kind: 'delete' | 'restore' }
+  | { kind: 'language'; language: Language }
   | { kind: 'promote'; email: string }
 
 export async function manageRaw(org: string, id: string | null, revision: number | null, change: RawChange) {
   try {
-    if (!change || !['add','edit','delete','restore','promote'].includes(change.kind) ||
+    if (!change || !['add','edit','delete','restore','promote','language'].includes(change.kind) ||
         (change.kind === 'add' ? id !== null || revision !== null : !uuid(id) || !Number.isSafeInteger(revision)))
       throw new TicketError('Refresh the contact and try again.')
+    if (change.kind === 'language' && !['BG','INT'].includes(change.language))
+      throw new TicketError('Choose BG or INT.')
     if (change.kind === 'promote' && !validAddress(change.email))
       throw new TicketError('Add an email address before converting this contact.')
     if (change.kind === 'add' || change.kind === 'edit') {

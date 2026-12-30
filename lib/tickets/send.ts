@@ -1,5 +1,6 @@
 import type { RequestData, Result } from './model'
-import { emailHtml, normalize } from './model'
+import { normalize } from './model'
+import { renderMail } from './signature'
 import type { EmailConfig } from '@/lib/email-provider'
 
 export type Delivery = {
@@ -11,7 +12,9 @@ export type Delivery = {
 export async function deliver(cmd: Extract<RequestData['command'], { kind: 'send' }>, io: Delivery): Promise<Result> {
   const config = io.config
   if (!config) return { ok: false, message: 'Configure the organization mailbox before sending.' }
-  const text = cmd.body.trim(), subject = cmd.subject.trim(), to = normalize(cmd.address), html = emailHtml(text)
+  const subject = cmd.subject.trim(), to = normalize(cmd.address)
+  const { text, html, invalid } = renderMail(cmd.body, cmd.signatureHtml)
+  if (invalid || text.length > 20000) return { ok: false, message: 'Check the signature and message length.' }
   const id = await io.reserve({ kind: 'send', subject, body: text, address: to, key: cmd.key, html, sender: config.from.email, senderName: config.from.name })
   try {
     const result = await io.send({ to, subject, html, text }, config)

@@ -6,7 +6,7 @@ export async function TicketPage({ id }: { id?: string }) {
   try {
     const mode = dotbotMode()
     const data = await board(id, mode === 'enabled')
-    return <TicketWorkspace key={[data.organization, id].join('/')} data={data} leadMode={mode} />
+    return <TicketWorkspace key={[data.organization, data.me, id].join('/')} data={data} leadMode={mode} />
   } catch (e) {
     return <div role="alert" className="rounded-lg border bg-card p-6">
       <h1 className="text-xl font-semibold">Outreach unavailable</h1>

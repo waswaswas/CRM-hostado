@@ -12,13 +12,13 @@ export function Avatar({ name }: { name: string }) {
   </span>
 }
 
-export function Popup({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Popup({ title, children, close, wide }: { wide?: boolean; title: string; children: ReactNode; close: () => void }) {
   // Keep the dialog outside the size container, including in Safari.
   const [target, setTarget] = useState<HTMLElement | null>(null)
   useEffect(() => { setTarget(document.body) }, [])
   if (!target) return null
   return createPortal(<Dialog open onOpenChange={v => { if (!v) close() }}>
-    <DialogContent className="tk-pop sm:max-w-[540px]">
+    <DialogContent className={wide ? 'tk-pop sm:max-w-[680px]' : 'tk-pop sm:max-w-[540px]'}>
       <div className="tk-row">
         <DialogTitle>{title}</DialogTitle>
         <button type="button" className="tk-icon" aria-label="Close dialog" onClick={close}><X size={18} /></button>

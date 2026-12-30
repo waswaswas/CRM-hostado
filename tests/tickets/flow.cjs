@@ -55,7 +55,7 @@ async function run(){
     '@/lib/organization-mail':{getOrganizationEmailConfigForSendingById:async()=>({config:{
       from:{name:'GMS Test',email:'team@example.org'},port:465,host:'local.invalid',auth:{user:'test',password:'fake'}
     }})},'@/lib/email-provider':provider,'@/lib/tickets/server':session,'@/lib/tickets/model':model,
-    '@/lib/tickets/send':code('lib/tickets/send.ts',{'./model':model})
+    '@/lib/tickets/send':code('lib/tickets/send.ts',{'./model':model,'./signature':code('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})})
   })
   const address='hello@example.org',subject='GMS outreach'
   const result=await actions.updateTicket({org,command:{kind:'create',assigned:me,email:address,subject,service:'VPS'}})

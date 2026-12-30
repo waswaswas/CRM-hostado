@@ -1,4 +1,4 @@
-import { normalize, validAddress } from '../model'
+import { normalize, validAddress, type Language } from '../model'
 import type { Sheet, SheetRow } from './workbook'
 
 // The export contract is keyed by header, never by column position.
@@ -11,6 +11,7 @@ export const columns = [
 export type Column = typeof columns[number]
 export type Lead = Record<Column, string> & { row: number }
 export type SavedLead = Lead & {
+  outreach_language?: Language | null
   id: string; filename: string; sheet: string; revision: number; ticket_id: string | null
   known: boolean; removed: boolean; blocked: boolean; client_id: string | null; contact_name: string; source: string
 }

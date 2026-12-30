@@ -2,7 +2,7 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentOrganizationId } from '@/app/actions/organizations'
-import { matchesMailbox, normalize, uuid, type Board, type Entry, type Ticket } from './model'
+import { outreachLanguage, type Language, matchesMailbox, normalize, uuid, type Board, type Entry, type Ticket } from './model'
 
 // Production has the Outreach schema. Local and preview builds require an explicit opt-in.
 export function dotbotMode() {
@@ -39,35 +39,37 @@ async function allRows<T>(read: (start: number, end: number) => PromiseLike<{ da
     if (page.length < 400) return rows
   }
 }
-async function loadTickets({ db, org }: Session, clientId?: string, ticketId?: string) {
-  const rows = await allRows<Ticket & { reminders: { title: string; due_at: string; done: boolean }[] }>((start, end) => {
+async function loadTickets({ db, org }: Session, clientId?: string, ticketId?: string, includeRaw = false) {
+  const rows = await allRows<Ticket & { origin?: { outreach_language: Language | null; market: string }; reminders: { title: string; due_at: string; done: boolean }[] }>((start, end) => {
     let q = db.from('tickets').select(`id,number,subject,service,client_id,assigned_to,offer_id,status,outcome,revision,updated_at,pending_email_id,
-      client:clients!inner(${contactFields}),reminders(title,due_at,done)`)
+      client:clients!inner(${contactFields}),reminders(title,due_at,done)${includeRaw ? ",origin:ticket_leads!tickets_lead_fk(outreach_language,market:data->>market)" : ""}`)
       .eq('organization_id', org).eq('client.organization_id', org).eq('client.is_deleted', false)
       .eq('reminders.organization_id', org).eq('reminders.done', false)
       .order('updated_at', { ascending: false }).order('id')
+    if (includeRaw) q = q.eq('origin.organization_id', org)
     if (clientId) q = q.eq('client_id', clientId)
     if (ticketId) q = q.eq('id', ticketId)
     return q.range(start, end)
   })
-  return rows.map(({ reminders, ...ticket }) => ({ ...ticket, reminder: reminders?.[0] ?? null }))
+  return rows.map(({ reminders, origin, ...ticket }) => ({ ...ticket, ...(origin && { language: outreachLanguage(origin) }), reminder: reminders?.[0] ?? null }))
 }
 // Keep client and raw tickets separate. With the module off, don't query the optional relation.
 async function loadRawTickets({ db, org }: Session, ticketId?: string) {
   type Raw = Ticket & {
     raw_reminder: Ticket['reminder']
-    raw: { id: string; contact_name: string; email: string; data: { company_or_project: string; business_phone: string } }
+    raw: { id: string; contact_name: string; email: string; outreach_language: Language | null; data: { market?: string; company_or_project: string; business_phone: string } }
   }
   const rows = await allRows<Raw>((start, end) => {
-    let q = db.from('tickets').select('id,number,subject,service,client_id,raw_id,assigned_to,offer_id,status,outcome,revision,updated_at,pending_email_id,raw_reminder,raw:ticket_leads!tickets_lead_fk!inner(id,contact_name,email,data)')
+    let q = db.from('tickets').select('id,number,subject,service,client_id,raw_id,assigned_to,offer_id,status,outcome,revision,updated_at,pending_email_id,raw_reminder,raw:ticket_leads!tickets_lead_fk!inner(id,contact_name,email,data,outreach_language)')
       .eq('organization_id', org).eq('raw.organization_id', org).is('client_id', null)
       .order('updated_at', { ascending: false }).order('id')
     if (ticketId) q = q.eq('id', ticketId)
     return q.range(start, end)
   })
   return rows.map(({ raw, raw_reminder, ...t }): Ticket => ({
-    ...t, reminder: raw_reminder, client: { id: raw.id, name: raw.contact_name || raw.data.company_or_project || raw.email,
-      email: raw.email, company: raw.contact_name ? raw.data.company_or_project : null, phone: raw.data.business_phone || null }
+    ...t, reminder: raw_reminder, language: outreachLanguage({ market: raw.data.market, outreach_language: raw.outreach_language }),
+    recipientName: raw.contact_name, client: { id: raw.id, name: raw.contact_name || raw.data.company_or_project || raw.email,
+      email: raw.email, company: raw.data.company_or_project || null, phone: raw.data.business_phone || null }
   }))
 }
 async function loadMembers({ db, org, me }: Session) {
@@ -87,10 +89,10 @@ async function loadMembers({ db, org, me }: Session) {
 async function loadDetail(s: Session, ticket: Ticket, canOffer: boolean, canSend: boolean) {
   const { db, org, me } = s
   const clientId = ticket.client_id
-  type Mail = { id: string; subject: string; from_email: string; to_email: string; body_text: string; direction: string; is_deleted: boolean; organization_id: string; client_id: string | null }
+  type Mail = { id: string; subject: string; from_email: string; to_email: string; body_text: string; body_html: string | null; direction: string; is_deleted: boolean; organization_id: string; client_id: string | null }
   const [rows, offers, sequences, blocked, available] = await Promise.all([
     allRows<Entry & { mail: Mail | null }>((start, end) => db.from('ticket_events')
-      .select('id,created_at,kind,actor_id,body,email_id,mail:emails(id,subject,from_email,to_email,body_text,direction,is_deleted,organization_id,client_id)')
+      .select('id,created_at,kind,actor_id,body,email_id,mail:emails(id,subject,from_email,to_email,body_text,body_html,direction,is_deleted,organization_id,client_id)')
       .eq('organization_id', org).eq('ticket_id', ticket.id).order('created_at').order('id').range(start, end)),
     canOffer && clientId ? db.from('offers').select('id,title,status,owner_id').eq('organization_id', org).eq('client_id', clientId).order('created_at', { ascending: false }) : null,
     clientId ? db.from('offer_email_enrollments').select('offer_id').eq('organization_id', org).eq('client_id', clientId).eq('status', 'active') : { data: [] as {offer_id:string}[], error: null },
@@ -106,6 +108,9 @@ async function loadDetail(s: Session, ticket: Ticket, canOffer: boolean, canSend
       ...event,
       subject: mail.subject,
       body: mail.body_text || event.body,
+      // Preserve the actual sent snapshot. Never reconstruct old signatures from the current profile.
+      sentHtml: event.kind === 'sent' && event.email_id === mail.id && mail.direction === 'outbound' &&
+        mail.body_html && mail.body_html.length <= 256000 ? mail.body_html : undefined,
       address: mail.direction === 'inbound' ? mail.from_email : mail.to_email,
       direction: mail.direction
     }
@@ -119,10 +124,27 @@ async function loadDetail(s: Session, ticket: Ticket, canOffer: boolean, canSend
     sequenceActive: !!ticket.offer_id && active.has(ticket.offer_id)
   }
 }
+async function personalLibrary({ db, org, me }: Session, canSend: boolean): Promise<Board['library']> {
+  const scope = { organization_id: org, owner_id: me }
+  try {
+    const [templates, signatures] = await Promise.all([
+      db.from('outreach_templates').select('id,slot,revision,name,language,subject,body,signature_id,signature_html').match(scope).order('slot'),
+      canSend ? db.from('email_signatures').select('id,name,text_content,html_content,is_default').match(scope)
+        .order('is_default', { ascending: false }).order('name') : null
+    ])
+    return { templates: checked(templates) || [], signatures: signatures?.data || [], signatureError: !!signatures?.error }
+  } catch { return null } // A failed template read must not disable ticket handling.
+}
+
 export async function board(ticketId?: string, includeRaw = false): Promise<Board> {
   const s = await ticketSession()
   if (ticketId && !uuid(ticketId)) throw new TicketError('Invalid identifier.')
-  const [linked, raw, team, canSend, canOffer, canClient] = await Promise.all([loadTickets(s, undefined, ticketId), includeRaw ? loadRawTickets(s, ticketId) : [], loadMembers(s), s.allowed('email'), s.allowed('offers'), s.allowed('clients')])
+  const sendPermission = s.allowed('email')
+  const [linked, raw, team, canSend, canOffer, canClient, library] = await Promise.all([
+    loadTickets(s, undefined, ticketId, includeRaw), includeRaw ? loadRawTickets(s, ticketId) : [],
+    loadMembers(s), sendPermission, s.allowed('offers'), s.allowed('clients'),
+    includeRaw ? sendPermission.then(allowed => personalLibrary(s, allowed)) : undefined
+  ])
   const known = new Set(linked.map(t => t.id))
   const tickets = [...linked, ...raw.filter(r => !known.has(r.id))].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   const ticket = tickets.find(t => t.id === ticketId)
@@ -135,6 +157,7 @@ export async function board(ticketId?: string, includeRaw = false): Promise<Boar
     canOffer,
     canClient,
     tickets,
+    library,
     selected: ticket ? await loadDetail(s, ticket, canOffer, canSend) : undefined
   }
 }

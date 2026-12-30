@@ -2,14 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Inbox, Pencil, RotateCcw, Search, Ticket, Trash2, UserPlus } from 'lucide-react'
+import { outreachLanguage, type Language } from '@/lib/tickets/model'
 import { columns, type SavedLead } from '@/lib/tickets/dotbot/leads'
 import { Avatar, Popup } from '../parts'
 
 export type RawApi = Pick<typeof import('@/app/actions/dotbot'), 'listLeads' | 'startLead' | 'manageRaw'>
-export type RawDialog = null | { kind: 'add' | 'pick' } |
-  { kind: 'edit' | 'delete' | 'restore' | 'promote' | 'ticket' | 'details'; row: SavedLead }
+type ChosenTemplate = { id: string; name: string; language: Language }
+export type RawDialog = null | { kind: 'add' } | { kind: 'pick'; template?: ChosenTemplate } |
+  { kind: 'ticket'; row: SavedLead; template?: ChosenTemplate } |
+  { kind: 'edit' | 'delete' | 'restore' | 'promote' | 'details'; row: SavedLead }
 type Props = {
-  api: RawApi; org: string; canClient: boolean; active: boolean; open: (id: string) => void
+  api: RawApi; org: string; canClient: boolean; active: boolean; open: (id: string, template?: string) => void
   dialog: RawDialog; show: (dialog: RawDialog) => void; setCount: (n: number) => void
   refresh: () => void; reload: number
 }
@@ -55,16 +58,17 @@ function useContacts({ api, org }: Props, filter: string, search: string, reload
   return { ...result, loading, error, pager, first: () => setPage(0) }
 }
 
-function Picker({ props }: { props: Props }) {
+function Picker({ props, template }: { props: Props; template?: ChosenTemplate }) {
   const [search, setSearch] = useState('')
   const list = useContacts(props, 'eligible', search, props.reload)
   return <div className="tk-form">
+    {template && <small>Template · {template.language} · {template.name}</small>}
     <label>Raw contact<input maxLength={254} placeholder="Search name, company, phone or email" value={search}
       onChange={e => { setSearch(e.target.value); list.first() }} /></label>
     <div className="tk-results">
       {list.loading ? 'Searching…' : list.error || (list.rows.length ? list.rows.map(r =>
-        <button key={r.id} onClick={() => props.show({ kind: 'ticket', row: r })}>
-          <Avatar name={label(r)} /><span><b>{label(r)}</b><small>{r.business_email || r.business_phone || 'No email'}</small></span>
+        <button key={r.id} onClick={() => props.show({ kind: 'ticket', row: r, template })}>
+          <Avatar name={label(r)} /><span><b>{label(r)}</b><small>{outreachLanguage(r)} · {r.business_email || r.business_phone || 'No email'}</small></span>
         </button>) : 'No eligible raw contacts found.')}
     </div>
     {list.pager}
@@ -92,7 +96,7 @@ function ContactForm({ props, dialog, done }: {
       if (kind === 'ticket' && row) {
         const res = await props.api.startLead(props.org, row.id, row.revision, get('subject'), get('service'), get('email'))
         if (!res.ok) fail(res.message)
-        else { props.show(null); props.open(res.ticket) }
+        else { props.show(null); props.open(res.ticket, dialog.template?.id) }
       } else if (kind !== 'ticket') {
         const res = await props.api.manageRaw(props.org, row?.id ?? null, row?.revision ?? null,
           kind === 'add' || kind === 'edit' ? { kind, name: get('name'), company: get('company'), email: get('email'),
@@ -106,8 +110,9 @@ function ContactForm({ props, dialog, done }: {
   }
   const editing = kind === 'add' || kind === 'edit'
   return <Popup title={kind === 'promote' && row?.known ? 'Link to Clients' : titles[kind]} close={close}>
-    {kind === 'pick' ? <Picker props={props} /> : kind === 'details' && row ?
+    {kind === 'pick' ? <Picker props={props} template={dialog.template} /> : kind === 'details' && row ?
       <dl className="tk-raw-details">
+        <div><dt>Language</dt><dd>{outreachLanguage(row) === 'BG' ? 'BG · Bulgarian' : 'INT · English'}</dd></div>
         {row.contact_name && <div><dt>Name</dt><dd>{row.contact_name}</dd></div>}
         {columns.filter(k => row[k]).map(k => <div key={k}><dt>{k.replaceAll('_',' ')}</dt><dd>{row[k]}</dd></div>)}
       </dl> : <form className="tk-form" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)) }}>
@@ -129,6 +134,7 @@ function ContactForm({ props, dialog, done }: {
           <label>Notes<textarea rows={3} name="notes" maxLength={8000} defaultValue={row?.notes} /></label>
         </>}
         {kind === 'ticket' && row && <>
+          {dialog.template && <small>Draft · {dialog.template.language} · {dialog.template.name}</small>}
           {row.business_email ? <input type="hidden" name="email" value={row.business_email} /> :
             <label>Email<input name="email" type="email" maxLength={254} required /></label>}
           <label>Subject<input name="subject" required maxLength={180} defaultValue={(row.need || label(row)).replace(/\s+/g,' ').slice(0,180)} /></label>
@@ -154,6 +160,7 @@ export function RawContacts(props: Props) {
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [revision, bump] = useState(0)
+  const [saving, setSaving] = useState<{ id: string; language: Language }>()
   const [notice, setNotice] = useState<{ text: string; client?: string }>()
   const list = useContacts(props, filter, search, props.reload + revision)
   const reset = () => { setSearch(''); setFilter('all'); list.first() }
@@ -165,6 +172,16 @@ export function RawContacts(props: Props) {
     const handle = setTimeout(() => setNotice(undefined), 6500)
     return () => clearTimeout(handle)
   }, [notice])
+  async function changeLanguage(row: SavedLead, language: Language) {
+    if (saving || language === outreachLanguage(row)) return
+    setSaving({ id: row.id, language })
+    try {
+      const result = await props.api.manageRaw(props.org, row.id, row.revision, { kind: 'language', language })
+      setNotice({ text: result.ok ? label(row) + ' · ' + (language === 'BG' ? 'Bulgarian' : 'English') : result.message })
+      if (result.ok) refresh()
+    } catch { setNotice({ text: 'Could not confirm the language. Check the refreshed list.' }) }
+    finally { setSaving(undefined); bump(n => n + 1) }
+  }
   function done(id: string) {
     const kind = dialog?.kind
     show(null)
@@ -190,7 +207,7 @@ export function RawContacts(props: Props) {
         </select>
       </div>
       <div className="tk-raw-grid tk-grid-header"><span>Contact</span><span>Company & phone</span>
-        <span>Source</span><span>Status</span><span>Actions</span></div>
+        <span>Source</span><span>Status</span><span>Language & actions</span></div>
       {list.error ? <p role="alert" className="tk-alert">{list.error}</p> : list.loading ?
         <div className="tk-empty">Loading contacts…</div> : list.rows.length ? list.rows.map(r => {
           const reason = r.blocked ? 'Opted out' : r.known ? 'Already in Clients' : ''
@@ -210,6 +227,11 @@ export function RawContacts(props: Props) {
                   {r.ticket_id && <button className="tk-secondary" onClick={() => open(r.ticket_id!)}>Open ticket</button>}
                   {canClient && <a className="tk-secondary" href={'/clients/'+r.client_id}>Open client</a>}
                 </> : <>
+                  <select className="tk-language" aria-label={'Language for ' + label(r)} title="BG · Bulgarian / INT · English"
+                    value={saving?.id === r.id ? saving.language : outreachLanguage(r)} disabled={!!saving}
+                    onChange={e => void changeLanguage(r, e.target.value as Language)}>
+                    <option value="BG">BG</option><option value="INT">INT</option>
+                  </select>
                   <button className="tk-icon" title="Edit contact" aria-label={'Edit ' + label(r)} onClick={() => show({ kind: 'edit', row: r })}><Pencil size={15} /></button>
                   <button className="tk-icon tk-trash" title="Delete contact" aria-label={'Delete ' + label(r)} onClick={() => show({ kind: 'delete', row: r })}><Trash2 size={15} /></button>
                   <button className="tk-secondary" disabled={!r.ticket_id && !!reason} title={r.ticket_id ? 'Open ticket' : reason || 'New ticket'}

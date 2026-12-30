@@ -18,7 +18,7 @@ function load(path, imports = {}) {
   return exports
 }
 const model = load('lib/tickets/model.ts')
-const send = load('lib/tickets/send.ts',{'./model':model})
+const send = load('lib/tickets/send.ts',{'./model':model,'./signature':load('lib/tickets/signature.ts',{'./model':model,htmlparser2:require('htmlparser2')})})
 const org = randomUUID(), me = randomUUID(), ticket = randomUUID()
 const command = {kind:'send',subject:'Service',body:'Hello, <sales> & team\nRegards',address:'User@example.org',key:randomUUID()}
 const input = {org,ticket,revision:7,command}

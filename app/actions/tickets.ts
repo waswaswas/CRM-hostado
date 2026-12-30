@@ -16,7 +16,7 @@ const errors: Record<string, string> = {
   ticket_client: 'Contact is unavailable. Choose a current GMS contact.',
   ticket_duplicate_client: 'This email is already in Raw contacts or Clients. Search for that address.',
   ticket_similar: 'An open ticket already exists for this service. Review it before creating another.',
-  ticket_ambiguous: 'Review duplicate or archived GMS contacts before proceeding.',
+  ticket_ambiguous: 'Review duplicate active clients before proceeding.',
   lead_active: 'An active ticket already exists. Search Outreach for the address.',
   lead_blocked: 'This address has opted out.',
   ticket_pending: 'An email is awaiting confirmation. Do not resend.',
