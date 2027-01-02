@@ -129,27 +129,28 @@
     --ring: 224.3 76.3% 48%;
   }
 
-  /* Gradient theme: eye-friendly, low-saturation palette (reduced glare, stable contrast) */
+  /* Ocean keeps the original gradient key for existing theme preferences. */
   .gradient {
-    --background: 260 25% 42% / 0.32;
-    --foreground: 260 15% 96%;
-    --card: 260 22% 28% / 0.88;
-    --card-foreground: 260 15% 96%;
-    --popover: 260 20% 24% / 0.95;
-    --popover-foreground: 260 15% 96%;
-    --primary: 262 45% 62%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 260 25% 38% / 0.72;
-    --secondary-foreground: 260 15% 96%;
-    --muted: 260 22% 34% / 0.68;
-    --muted-foreground: 260 18% 78%;
-    --accent: 262 40% 55% / 0.82;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 50% 52%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 260 28% 42% / 0.45;
-    --input: 260 24% 38% / 0.65;
-    --ring: 262 45% 58%;
+    color-scheme: dark;
+    --background: 215.3 63% 10.6%;
+    --foreground: 210 100% 97.3%;
+    --card: 213.5 57.3% 14.7%;
+    --card-foreground: var(--foreground);
+    --popover: 212.7 64.7% 13.3%;
+    --popover-foreground: var(--foreground);
+    --primary: 171.9 69.6% 62.5%;
+    --primary-foreground: 189.1 79.3% 11.4%;
+    --secondary: 212.4 49% 20%;
+    --secondary-foreground: var(--foreground);
+    --muted: 212.4 49% 20%;
+    --muted-foreground: 210.6 38.2% 75.9%;
+    --accent: 203.8 47.7% 21.8%;
+    --accent-foreground: 172 73.2% 67.8%;
+    --destructive: 3.5 100% 79.8%;
+    --destructive-foreground: 355 63% 13%;
+    --border: 209.4 40.8% 24.5%;
+    --input: 206 32% 40%;
+    --ring: var(--primary);
   }
 }
 
@@ -161,22 +162,31 @@
     @apply bg-background text-foreground;
   }
 
-  /* Gradient theme: soft, low-saturation gradient + subtle motive (eye-friendly, reduced visual noise).
-     Pattern is merged into body background so no overlay layer can block clicks (theme/org/notifications). */
+  /* Leave the content panels opaque. The two glows stay behind the shell. */
   .gradient body {
     min-height: 100vh;
     background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 800' fill='none'%3E%3Cellipse cx='900' cy='200' rx='320' ry='280' fill='%23ffffff' opacity='0.06'/%3E%3Cellipse cx='200' cy='550' rx='380' ry='320' fill='%23ffffff' opacity='0.05'/%3E%3Cpath d='M0 400 Q400 200 800 350 T1200 500 V800 H0 Z' fill='%23ffffff' opacity='0.04'/%3E%3Cpath d='M0 600 Q500 400 900 550 T1200 700 V800 H0 Z' fill='%23ffffff' opacity='0.03'/%3E%3C/svg%3E"),
-      linear-gradient(
-        108deg,
-        hsl(252, 28%, 42%) 0%,
-        hsl(258, 26%, 46%) 28%,
-        hsl(262, 24%, 50%) 55%,
-        hsl(268, 22%, 44%) 82%,
-        hsl(260, 26%, 40%) 100%
-      );
-    background-size: cover, 100% 100%;
-    background-position: center, 0 0;
+      radial-gradient(ellipse 66% 63% at 85% -9%, #166a87, transparent),
+      radial-gradient(ellipse 80% 75% at 0 -19%, #284985, transparent);
+    background-size: 100% min(100vh, 880px);
+    background-repeat: no-repeat;
+  }
+
+  .gradient .app-main-scroll {
+    background-color: transparent;
+  }
+
+  .gradient [data-header-compact] {
+    background-color: hsl(var(--background) / 0.6);
+  }
+
+  .gradient .gms-sidebar {
+    background-color: #081427;
+  }
+
+  .gradient .gms-sidebar a.bg-primary {
+    background-color: hsl(var(--primary) / 0.17);
+    color: hsl(var(--accent-foreground));
   }
   
   /* Hide native select arrows to prevent double arrows */

@@ -176,7 +176,7 @@
 .tk-mail-canvas{min-width:0}
 .tk-mail-canvas.is-dark,.tk-mail-canvas.is-light{padding:18px 20px;max-height:53dvh;overflow:auto;overscroll-behavior:contain}
 .tk-mail-canvas.is-dark{background:#0b1424}
-.gradient .tk-mail-canvas.is-dark{background:color-mix(in srgb,#181528 72%,var(--paper))}
+.gradient .tk-mail-canvas.is-dark{background:hsl(var(--background))}
 .tk-mail-canvas.is-light{background:#f8fafc}
 .tk-mail-canvas iframe{display:block;width:100%;border:0;height:200px;background:transparent;color-scheme:normal}
 .tk-email-preview>.tk-text{margin:6px 16px}

@@ -85,7 +85,7 @@ export function Sidebar({ userName, collapsed = false, onToggleCollapse }: Sideb
       {/* Sidebar - Mobile drawer; tablet/desktop: collapsible with arrow */}
       <div
         className={cn(
-          'fixed md:relative inset-y-0 left-0 z-40 flex h-full flex-col border-r bg-card shrink-0 transition-[width,transform] duration-300 ease-in-out',
+          'gms-sidebar fixed md:relative inset-y-0 left-0 z-40 flex h-full flex-col border-r bg-card shrink-0 transition-[width,transform] duration-300 ease-in-out',
           'md:flex-row md:overflow-hidden',
           // Mobile: slide in/out
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
