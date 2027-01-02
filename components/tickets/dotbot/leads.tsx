@@ -12,7 +12,7 @@ type Api = Pick<typeof import('@/app/actions/dotbot'), 'listLeads' | 'startLead'
 type Props = { org: string; api?: Api; demo?: (ticket?: string) => void }
 type Book = { file: string; sheets: Sheet[]; sample: boolean }
 type Item = { lead: Lead; reason: string; saved?: SavedLead }
-const filters = { all: 'All raw contacts', email: 'With email', missing: 'No email', open: 'Open ticket', clients: 'Moved to Clients' }
+const filters = { all: 'All raw contacts', bookmarked: 'Bookmarked', email: 'With email', missing: 'No email', open: 'Open ticket', clients: 'Moved to Clients' }
 
 function ImportFile({ onRead }: { onRead: (book: Book) => void }) {
   const input = useRef<HTMLInputElement>(null)
@@ -70,7 +70,7 @@ function Row({ item, start }: { item: Item; start?: (row: SavedLead) => void }) 
     <div className="rc-detail">
       <p className="tk-row"><small>{saved ? saved.filename || saved.source : 'Preview'}{l.row ? ' · Row ' + l.row : ''}</small>
         {saved && start && ((!saved.blocked && !saved.known && !saved.client_id) || saved.ticket_id) && <button className="tk-primary" onClick={() => start(saved)}>
-          {saved.ticket_id ? 'Open ticket' : 'Create outreach ticket'}<ArrowUpRight size={15} />
+          {saved.ticket_id ? 'View ticket' : 'Create outreach ticket'}<ArrowUpRight size={15} />
         </button>}
       </p>
       <dl>{columns.map(key => <div key={key} className={['notes','need','source_url'].includes(key) ? 'rc-wide' : ''}>

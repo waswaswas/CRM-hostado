@@ -108,7 +108,7 @@ function Queue({ board: b, api }: { board: Board; api: TicketApi }) {
         <span>{base.filter(test).length}</span>
       </button>)}
     </div>
-    {api.raw && <RawContacts api={api.raw} org={b.organization} canClient={b.canClient} active={raw}
+    {api.raw && <RawContacts api={api.raw} org={b.organization} members={b.members} canClient={b.canClient} active={raw}
       open={api.open} dialog={dialog} show={show} setCount={setCount} refresh={api.refresh} reload={reload} />}
     {templates && <Templates board={b} api={api} showRaw={template => {
       setView('Raw contacts')
@@ -390,13 +390,19 @@ function Conversation({ board: b, api, save, busy, error }: PanelProps) {
         onSubmit={e => {
           e.preventDefault()
           const f = new FormData(e.currentTarget)
-          if (dialog === 'send') void save({ kind: 'send', ...review, address: reviewAddress, key }, after)
+          if (dialog === 'send') {
+            if (disabled || reason || c.email !== reviewAddress) return
+            void save({ kind: 'send', ...review, address: reviewAddress, key }, after)
+          }
           if (dialog === 'promote') void save({ kind: 'promote', address: c.email! }, close)
           if (dialog === 'block') void save({ kind: d.blocked ? 'restore' : 'block', address: c.email! }, close)
           if (dialog === 'close') void save({ kind: 'status', status: 'closed', outcome: String(f.get('outcome')) }, close)
           if (dialog === 'remind') void save({ kind: 'remind', due: new Date(String(f.get('due'))).toISOString(), title: String(f.get('title')) }, close)
         }}>
         {dialog === 'send' && <><div className="tk-mail-subject"><small>To · {reviewAddress}</small><b>{review.subject}</b></div><EmailPreview body={review.body} signatureHtml={review.signatureHtml} />
+          {c.email !== reviewAddress && (
+            <p className="tk-alert" role="alert">The recipient email changed. Cancel and review the new address before sending.</p>
+          )}
           {(latest?.kind === 'sent' || latest?.direction === 'outbound') && <p className="tk-alert">The last message was sent by your team.</p>}
           {!t.client_id && <label className="tk-check"><input type="checkbox" required />I checked the recipient and eligibility for outreach.</label>}
           {api.preview && <small>Demo only. No email will leave this browser.</small>}</>}
@@ -470,6 +476,6 @@ export function Desk({ board, api }: { board: Board; api: TicketApi }) {
   const props = { board, api, save, busy, error }
   return <div className="tk" aria-busy={busy}>
     {notice && <div role="status" className="tk-notice"><Check size={16} />{notice}</div>}
-    {board.selected ? <Conversation {...props} /> : <Queue board={board} api={api} />}
+    {board.selected ? <Conversation key={board.selected.ticket.id} {...props} /> : <Queue board={board} api={api} />}
   </div>
 }

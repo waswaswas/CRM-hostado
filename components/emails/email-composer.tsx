@@ -15,6 +15,7 @@ import { getClients as getClientsList } from '@/app/actions/clients'
 import { getSignatures, createDefaultHostadoSignature } from '@/app/actions/email-signatures'
 import { getTemplates, ensureDefaultBasicTemplate } from '@/app/actions/email-templates'
 import { renderTemplate } from '@/lib/email-template-utils'
+import { normalize, validAddress } from '@/lib/tickets/model'
 import { useToast } from '@/components/ui/toaster'
 import { Client } from '@/types/database'
 import { EmailSignature } from '@/app/actions/email-signatures'
@@ -39,7 +40,33 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   const [clients, setClients] = useState<Client[]>([])
   const [signatures, setSignatures] = useState<EmailSignature[]>([])
   const [templates, setTemplates] = useState<EmailTemplate[]>([])
-  const [selectedClient, setSelectedClient] = useState<string>(clientId || '')
+  // Keep only explicit edits. Auto-filled values always come from the current client.
+  const [recipient, setRecipient] = useState<{
+    id: string
+    email?: string
+    name?: string
+    confirmed?: boolean
+  }>({ id: clientId || '', email: initialToEmail, name: initialToName })
+  const selectedClient = recipient.id
+  const contact = clients.find(item => item.id === selectedClient)
+  const toEmail = recipient.email ?? contact?.email ?? ''
+  const toName = recipient.name ?? contact?.name ?? ''
+  const differentAddress = !!contact?.email && normalize(toEmail) !== normalize(contact.email)
+  const recipientProblem = !contact ? 'Please select a client'
+    : !validAddress(toEmail) ? 'Enter one valid recipient email.'
+    : differentAddress && !recipient.confirmed ? 'Confirm the different recipient address.' : ''
+
+  function changeClient(id: string) {
+    if (id) {
+      setRecipient({ id })
+      return
+    }
+    setRecipient({
+      id: '',
+      email: differentAddress || !contact?.email ? recipient.email : undefined,
+      name: recipient.name?.trim() !== contact?.name?.trim() ? recipient.name : undefined,
+    })
+  }
   const [selectedTemplate, setSelectedTemplate] = useState<string>(templateId || '')
   const [selectedSignature, setSelectedSignature] = useState<string>('')
   const [showSchedule, setShowSchedule] = useState(false)
@@ -52,8 +79,6 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   const [formData, setFormData] = useState({
     subject: initialSubject || '',
     body_html: initialBody || '',
-    to_email: initialToEmail || '',
-    to_name: initialToName || '',
     cc_emails: '',
     bcc_emails: '',
   })
@@ -119,10 +144,8 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   }, [])
 
   useEffect(() => {
-    if (clientId && !selectedClient) {
-      setSelectedClient(clientId)
-    }
-  }, [clientId])
+    setRecipient({ id: clientId || '', email: initialToEmail, name: initialToName })
+  }, [clientId, initialToEmail, initialToName])
 
   useEffect(() => {
     if (selectedClient) {
@@ -132,11 +155,7 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
         const firstName = client.name.split(' ')[0] || client.name
         
         setFormData((prev) => {
-          const newData = {
-            ...prev,
-            to_email: client.email || '',
-            to_name: client.name,
-          }
+          const newData = { ...prev }
           
           // Auto-fill greeting only if body is completely empty (not when template is selected)
           if ((!prev.body_html || prev.body_html.trim() === '') && !selectedTemplate) {
@@ -268,12 +287,17 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   }, [formData.body_html, selectedSignature, signatures])
 
   async function handleSend() {
-    if (!selectedClient) {
+    if (!contact) {
       toast({
         title: 'Error',
         description: 'Please select a client',
         variant: 'destructive',
       })
+      return
+    }
+
+    if (recipientProblem) {
+      toast({ title: 'Check recipient', description: recipientProblem, variant: 'destructive' })
       return
     }
 
@@ -321,8 +345,8 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
         subject: formData.subject,
         body_html: formattedBody,
         body_text: formattedBody.replace(/<[^>]*>/g, ''),
-        to_email: formData.to_email,
-        to_name: formData.to_name,
+        to_email: toEmail.trim(),
+        to_name: toName.trim(),
         cc_emails: formData.cc_emails ? formData.cc_emails.split(',').map((e) => e.trim()) : undefined,
         bcc_emails: formData.bcc_emails ? formData.bcc_emails.split(',').map((e) => e.trim()) : undefined,
         signature_id: selectedSignature || null,
@@ -373,12 +397,17 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   }
 
   async function handleSchedule() {
-    if (!selectedClient) {
+    if (!contact) {
       toast({
         title: 'Error',
         description: 'Please select a client',
         variant: 'destructive',
       })
+      return
+    }
+
+    if (recipientProblem) {
+      toast({ title: 'Check recipient', description: recipientProblem, variant: 'destructive' })
       return
     }
 
@@ -446,8 +475,8 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
         subject: formData.subject,
         body_html: formattedBody,
         body_text: formattedBody.replace(/<[^>]*>/g, ''),
-        to_email: formData.to_email,
-        to_name: formData.to_name,
+        to_email: toEmail.trim(),
+        to_name: toName.trim(),
         cc_emails: formData.cc_emails ? formData.cc_emails.split(',').map((e) => e.trim()) : undefined,
         bcc_emails: formData.bcc_emails ? formData.bcc_emails.split(',').map((e) => e.trim()) : undefined,
         signature_id: selectedSignature || null,
@@ -497,7 +526,7 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
   }
 
   async function handleSaveDraft() {
-    if (!selectedClient) {
+    if (!contact) {
       toast({
         title: 'Error',
         description: 'Please select a client',
@@ -541,8 +570,8 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
         subject: formData.subject || '(No subject)',
         body_html: formattedBody,
         body_text: formattedBody.replace(/<[^>]*>/g, ''),
-        to_email: formData.to_email,
-        to_name: formData.to_name,
+        to_email: toEmail.trim(),
+        to_name: toName.trim(),
         cc_emails: formData.cc_emails ? formData.cc_emails.split(',').map((e) => e.trim()) : undefined,
         bcc_emails: formData.bcc_emails ? formData.bcc_emails.split(',').map((e) => e.trim()) : undefined,
         signature_id: selectedSignature || null,
@@ -601,9 +630,9 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
             <label className="text-sm font-medium">Client</label>
             <Select
               value={selectedClient}
-              onChange={(e) => setSelectedClient(e.target.value)}
+              onChange={(e) => changeClient(e.target.value)}
               className="mt-1"
-              disabled={loadingData}
+              disabled={loadingData || loading}
             >
               <option value="">
                 {loadingData ? 'Loading clients...' : 'Select a client'}
@@ -619,18 +648,30 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
           <div>
             <label className="text-sm font-medium">To</label>
             <Input
-              value={formData.to_email}
-              onChange={(e) => setFormData({ ...formData, to_email: e.target.value })}
+              value={toEmail}
+              disabled={loading || loadingData}
+              onChange={(e) => setRecipient({ ...recipient, email: e.target.value, confirmed: false })}
               placeholder="recipient@example.com"
               className="mt-1"
             />
+            {contact && !validAddress(toEmail) && (
+              <p role="status" className="mt-1 text-sm text-muted-foreground">Enter one valid recipient email.</p>
+            )}
+            {differentAddress && validAddress(toEmail) && (
+              <label className="mt-2 flex items-start gap-2 text-sm">
+                <input type="checkbox" disabled={loading} checked={!!recipient.confirmed}
+                  onChange={e => setRecipient({ ...recipient, confirmed: e.target.checked })} />
+                <span className="break-all">Send to {toEmail.trim()} instead of {contact?.email} for {contact?.name}</span>
+              </label>
+            )}
           </div>
 
           <div>
             <label className="text-sm font-medium">To Name</label>
             <Input
-              value={formData.to_name}
-              onChange={(e) => setFormData({ ...formData, to_name: e.target.value })}
+              value={toName}
+              disabled={loading || loadingData}
+              onChange={(e) => setRecipient({ ...recipient, name: e.target.value })}
               placeholder="Recipient Name"
               className="mt-1"
             />
@@ -956,7 +997,7 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
           )}
 
           <div className="flex items-center gap-2 pt-4">
-            <Button onClick={handleSend} disabled={loading || uploadingAttachments}>
+            <Button onClick={handleSend} disabled={loading || loadingData || uploadingAttachments || !!recipientProblem}>
               <Send className="h-4 w-4 mr-2" />
               {uploadingAttachments ? 'Uploading...' : 'Send'}
             </Button>
@@ -969,12 +1010,12 @@ export function EmailComposer({ clientId, initialSubject, initialBody, initialTo
               Schedule
             </Button>
             {showSchedule && (
-              <Button onClick={handleSchedule} disabled={loading}>
+              <Button onClick={handleSchedule} disabled={loading || loadingData || uploadingAttachments || !!recipientProblem}>
                 <Calendar className="h-4 w-4 mr-2" />
                 Schedule Now
               </Button>
             )}
-            <Button variant="outline" onClick={handleSaveDraft} disabled={loading}>
+            <Button variant="outline" onClick={handleSaveDraft} disabled={loading || loadingData || !contact}>
               Save Draft
             </Button>
             <Button variant="ghost" onClick={() => router.back()} disabled={loading}>

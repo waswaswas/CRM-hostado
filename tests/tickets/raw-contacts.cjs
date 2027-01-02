@@ -83,8 +83,9 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
   const counts=()=>one('select (select count(*) from clients) clients,(select count(*) from tickets) tickets,(select count(*) from emails) emails')
   try {
     await db.exec('create role gms_local superuser login; set role gms_local;')
-    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql','supabase/migration_outreach_templates.sql','supabase/migration_outreach_signatures.sql','supabase/migration_raw_sources.sql']) await db.exec(read(f))
-    await query('insert into auth.users values($1),($2)',[actor,staff])
+    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql','supabase/migration_outreach_templates.sql','supabase/migration_outreach_signatures.sql','supabase/migration_raw_sources.sql','supabase/migration_raw_bookmarks.sql']) await db.exec(read(f))
+    const outsider=id()
+    await query('insert into auth.users values($1),($2),($3)',[actor,staff,outsider])
     await db.exec('set role service_role;')
     await query('insert into organizations(id) values($1),($2)',[org,other])
     await query("insert into organization_members values($1,$2,true,'owner'),($1,$3,true,'member')",[org,actor,staff])
@@ -167,7 +168,7 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
     // Exercise the real Next server actions and mail reservation, replacing only
     // authentication, SMTP transport, cache invalidation and PostgREST transport.
     const rpc=async(name,args)=>{
-      assert.match(name,/^gms_(ticket_allowed|raw_manage|raw_contacts_page|outreach_(change|finish)|lead_(list|start|import))$/)
+      assert.match(name,/^gms_(ticket_allowed|raw_manage|raw_bookmark|raw_assign|raw_contacts_page|outreach_(change|finish)|lead_(list|start|import))$/)
       const keys=Object.keys(args)
       const sql='select public.'+name+'('+keys.map((k,i)=>k+' => $'+(i+1)).join(',')+') as data'
       try { return await one(sql,keys.map(k=>['p_rows','p_cmd'].includes(k)?JSON.stringify(args[k]):args[k])) }
@@ -233,6 +234,59 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
     assert.equal((await queryPage(0,'Freelancer','exact-source','email')).total,1)
     assert.equal((await queryPage(0,'x'.repeat(161))).ok,false)
     await assert.rejects(call('gms_raw_contacts_page',[other,staff,'',0,'all','']),/lead_forbidden/)
+    // One team bookmark, independent of the source file, visible to permitted colleagues only.
+    const marked=p1.rows[0]
+    const bookmark=(value)=>actions.manageRaw(org,marked.id,marked.revision,{kind:'bookmark',value})
+    const teamMarks=()=>call('gms_raw_contacts_page',[org,staff,'',0,'bookmarked','Freelance.bg'])
+    assert.equal(marked.bookmarked,false)
+    assert.equal((await bookmark('true')).ok,false)
+    assert.equal((await bookmark(true)).ok,true)
+    assert.equal((await bookmark(true)).ok,true)
+    assert.deepEqual((await teamMarks()).rows.map(r=>r.id),[marked.id])
+    assert.equal((await queryPage(0,'Freelance.bg',marked.lead_id,'bookmarked')).rows[0].bookmarked,true)
+    assert.equal((await queryPage(0,'Freelancer','','bookmarked')).total,0)
+    await assert.rejects(call('gms_raw_bookmark',[other,staff,marked.id,marked.revision,false]),/lead_forbidden/)
+    await assert.rejects(call('gms_raw_bookmark',[other,actor,marked.id,marked.revision,false]),/lead_missing/)
+    await assert.rejects(call('gms_raw_bookmark',[org,actor,marked.id,marked.revision+1,false]),/lead_missing/)
+    await query("insert into organization_members values($1,$2,true,'member')",[org,outsider])
+    await assert.rejects(call('gms_raw_contacts_page',[org,outsider,'',0,'bookmarked','']),/lead_forbidden/)
+    await assert.rejects(call('gms_raw_bookmark',[org,outsider,marked.id,marked.revision,false]),/lead_forbidden/)
+    await call('gms_raw_bookmark',[org,staff,marked.id,marked.revision,false])
+    assert.equal((await queryPage(0,'Freelance.bg','','bookmarked')).total,0)
+    assert.deepEqual((await queryPage(1)).rows,p1.rows)
+    // Before a ticket exists, assignment belongs to the raw contact. Afterwards the ticket is authoritative.
+    const testAddress='assign-team@example.test'
+    const teamEntry=await actions.manageRaw(org,null,null,{...manualEntry,email:testAddress,name:'Team example'})
+    const assignment=async()=> (await queryPage(0,'Manual',testAddress)).rows[0]
+    const assignTo=(row,assigned)=>actions.manageRaw(org,row.id,row.revision,{
+      kind:'assign',assigned,ticket:row.ticket_id,version:row.ticket_version
+    })
+    const unassigned=await assignment()
+    assert.equal(unassigned.id,teamEntry.id)
+    assert.equal(unassigned.assigned_to,null)
+    assert.equal((await assignTo(unassigned,outsider)).ok,false)
+    assert.equal((await assignTo(unassigned,actor)).ok,true)
+    assert.equal((await assignTo(unassigned,staff)).ok,false)
+    assert.equal((await assignTo(await assignment(),null)).ok,true)
+    assert.equal((await assignTo(await assignment(),staff)).ok,true)
+    const assigned=await assignment()
+    assert.equal(assigned.assigned_to,staff)
+    const teamTicket=await open(assigned)
+    assert.equal(await open(assigned),teamTicket)
+    const linked=await assignment()
+    assert.equal(linked.assigned_to,staff)
+    assert.equal(linked.ticket_id,teamTicket)
+    assert.equal((await assignTo({...linked,ticket_id:foreignTicket},actor)).ok,false)
+    assert.equal((await assignTo(linked,actor)).ok,true)
+    assert.equal((await assignTo(linked,staff)).ok,false)
+    assert.equal((await assignment()).assigned_to,actor)
+    assert.equal((await one("select count(*) n from ticket_events where ticket_id=$1 and kind='assign'",[teamTicket])).n,1)
+    await query("update tickets set status='closed',outcome='Other' where id=$1",[teamTicket])
+    const closedTeam=await assignment()
+    assert.equal(closedTeam.ticket_closed,true)
+    assert.equal((await assignTo(closedTeam,staff)).ok,false)
+    assert.equal(await open(closedTeam),teamTicket)
+    assert.equal((await one('select count(*) n from tickets where organization_id=$1 and raw_id=$2',[org,assigned.id])).n,1)
     const entry=await actions.manageRaw(org,null,null,manualEntry)
     assert.equal(entry.ok,true)
     assert.equal((await actions.manageRaw(org,null,null,manualEntry)).ok,false)

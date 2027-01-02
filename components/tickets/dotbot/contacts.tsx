@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Inbox, Pencil, RotateCcw, Search, Ticket, Trash2, UserPlus } from 'lucide-react'
-import { outreachLanguage, type Language } from '@/lib/tickets/model'
+import { ChevronDown, ChevronLeft, ChevronRight, Inbox, Pencil, RotateCcw, Search, Star, Ticket, Trash2, UserPlus } from 'lucide-react'
+import { outreachLanguage, type Language, type Member } from '@/lib/tickets/model'
 import { columns, type SavedLead } from '@/lib/tickets/dotbot/leads'
 import { SourceFilter } from './source-filter'
 import { Avatar, Popup } from '../parts'
@@ -13,12 +13,12 @@ export type RawDialog = null | { kind: 'add' } | { kind: 'pick'; template?: Chos
   { kind: 'ticket'; row: SavedLead; template?: ChosenTemplate } |
   { kind: 'edit' | 'delete' | 'restore' | 'promote' | 'details'; row: SavedLead }
 type Props = {
-  api: RawApi; org: string; canClient: boolean; active: boolean; open: (id: string, template?: string) => void
+  api: RawApi; org: string; members: Member[]; canClient: boolean; active: boolean; open: (id: string, template?: string) => void
   dialog: RawDialog; show: (dialog: RawDialog) => void; setCount: (n: number) => void
   refresh: () => void; reload: number
 }
 const filters = {
-  all: 'All raw contacts', new: 'No ticket', open: 'Open ticket', email: 'With email',
+  all: 'All raw contacts', bookmarked: 'Bookmarked', new: 'No ticket', open: 'Open ticket', email: 'With email',
   missing: 'No email', clients: 'Moved to Clients', deleted: 'Deleted'
 }
 const titles = {
@@ -56,7 +56,10 @@ function useContacts({ api, org }: Props, filter: string, search: string, reload
     <small>{page + 1} / {pages}</small>
     <button className="tk-icon" type="button" disabled={page+1 >= pages || loading} aria-label="Next contacts" onClick={() => setPage(page+1)}><ChevronRight size={16} /></button>
   </div>
-  return { ...result, loading, error, pager, first: () => setPage(0) }
+  function setBookmark(id: string, bookmarked: boolean) {
+    set(prev => ({ ...prev, rows: prev.rows.map(r => r.id === id ? { ...r, bookmarked } : r) }))
+  }
+  return { ...result, setBookmark, loading, error, pager, first: () => setPage(0) }
 }
 
 function Picker({ props, template }: { props: Props; template?: ChosenTemplate }) {
@@ -174,6 +177,39 @@ export function RawContacts(props: Props) {
     const handle = setTimeout(() => setNotice(undefined), 6500)
     return () => clearTimeout(handle)
   }, [notice])
+  const [assigning, setAssigning] = useState<string>()
+  async function assign(row: SavedLead, assigned: string | null) {
+    if (assigning || row.assigned_to === assigned) return
+    setAssigning(row.id)
+    try {
+      const result = await props.api.manageRaw(props.org, row.id, row.revision, {
+        kind: 'assign', assigned, ticket: row.ticket_id, version: row.ticket_version
+      })
+      if (!result.ok) setNotice({ text: result.message })
+      else if (row.ticket_id) refresh()
+    } catch { setNotice({ text: 'Could not confirm the assignee. Check the refreshed list.' }) }
+    finally { setAssigning(undefined); bump(n => n + 1) }
+  }
+  const [marking, setMarking] = useState<string>()
+  async function toggleBookmark(row: SavedLead) {
+    if (marking) return
+    const value = !row.bookmarked
+    setMarking(row.id)
+    try {
+      const result = await props.api.manageRaw(props.org, row.id, row.revision, { kind: 'bookmark', value })
+      if (!result.ok) {
+        setNotice({ text: result.message })
+        bump(n => n + 1)
+      } else if (filter === 'bookmarked' && !value) {
+        bump(n => n + 1)
+      } else {
+        list.setBookmark(row.id, value)
+      }
+    } catch {
+      setNotice({ text: 'Could not confirm the bookmark. Check the refreshed list.' })
+      bump(n => n + 1)
+    } finally { setMarking(undefined) }
+  }
   async function changeLanguage(row: SavedLead, language: Language) {
     if (saving || language === outreachLanguage(row)) return
     setSaving({ id: row.id, language })
@@ -210,24 +246,47 @@ export function RawContacts(props: Props) {
         </select>
       </div>
       <div className="tk-raw-grid tk-grid-header"><span>Contact</span><span>Company & phone</span>
-        <span>Source</span><span>Status</span><span>Language & actions</span></div>
+        <span>Source</span><span>Status</span><span>Assignee</span><span>Language & actions</span></div>
       {list.error ? <p role="alert" className="tk-alert">{list.error}</p> : list.loading ?
         <div className="tk-empty">Loading contacts…</div> : list.rows.length ? list.rows.map(r => {
+          const owner = props.members.find(m => m.id === r.assigned_to)?.label
+          const shortName = owner ? Array.from(owner.split('@')[0]).slice(0, 10).join('') : r.assigned_to ? 'Reassign' : ''
           const reason = r.blocked ? 'Opted out' : r.known ? 'Already in Clients' : ''
           const status = r.client_id ? 'In Clients' : r.removed ? 'Deleted' : reason || (r.ticket_id ? 'Has ticket' : 'No ticket')
           const promote = !canClient ? 'Clients access required' : r.blocked ? 'Opted out' : !r.business_email ? 'Add an email first' : ''
           return <div key={r.id} className="tk-raw-grid tk-record">
-            <button type="button" className="tk-person" onClick={() => show({ kind: 'details', row: r })} title="View contact details">
-              <Avatar name={label(r)} /><span className="tk-grow"><b>{label(r)}</b><small>{r.business_email || 'No email'}</small></span>
-            </button>
+            <div className="tk-flex tk-raw-person">
+              {!r.removed && !r.client_id && <button type="button" className="tk-bookmark"
+                aria-label={'Bookmark ' + label(r)} aria-pressed={!!r.bookmarked}
+                title={r.bookmarked ? 'Remove team bookmark' : 'Bookmark for the team'}
+                disabled={!!marking} aria-busy={marking === r.id} onClick={() => void toggleBookmark(r)}>
+                <Star size={18} aria-hidden="true" fill={r.bookmarked ? 'currentColor' : 'none'} />
+              </button>}
+              <button type="button" className="tk-person" onClick={() => show({ kind: 'details', row: r })} title="View contact details">
+                <Avatar name={label(r)} /><span className="tk-grow"><b>{label(r)}</b><small>{r.business_email || 'No email'}</small></span>
+              </button>
+            </div>
             <div className="tk-raw-company"><b>{r.company_or_project || '—'}</b><small>{r.business_phone || '—'}</small></div>
             <div className="tk-raw-source"><b>{r.source_platform || r.source}</b><small>{r.market || r.reported_date_sofia}</small></div>
             <div className="tk-raw-status"><span className={'tk-state ' + (r.blocked ? 'is-action' : r.ticket_id || r.client_id ? 'is-closed' : '')}>
               <i />{status}</span></div>
+            <div className="tk-raw-assignee">
+              {r.removed || r.client_id || r.ticket_closed ? <span title={owner}>{shortName || '—'}</span> :
+                <label className="tk-assignee-control" title={owner || 'Assign a teammate'}>
+                  <span aria-hidden="true">{assigning === r.id ? 'Saving…' : shortName || 'Assign'}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                  <select aria-label={'Assignee for ' + label(r)} value={r.assigned_to || ''} disabled={!!assigning}
+                    onChange={event => void assign(r, event.target.value || null)}>
+                    <option value="" disabled={!!r.ticket_id}>Unassigned</option>
+                    {r.assigned_to && !owner && <option value={r.assigned_to} disabled>Reassign</option>}
+                    {props.members.map(m => <option value={m.id} key={m.id}>{m.label}</option>)}
+                  </select>
+                </label>}
+            </div>
             <div className="tk-flex tk-raw-actions">
               {r.removed ? <button className="tk-secondary" onClick={() => show({ kind: 'restore', row: r })}><RotateCcw size={15} />Restore</button> :
                 r.client_id ? <>
-                  {r.ticket_id && <button className="tk-secondary" onClick={() => open(r.ticket_id!)}>Open ticket</button>}
+                  {r.ticket_id && <button className="tk-secondary" onClick={() => open(r.ticket_id!)}>View ticket</button>}
                   {canClient && <a className="tk-secondary" href={'/clients/'+r.client_id}>Open client</a>}
                 </> : <>
                   <select className="tk-language" aria-label={'Language for ' + label(r)} title="BG · Bulgarian / INT · English"
@@ -237,8 +296,8 @@ export function RawContacts(props: Props) {
                   </select>
                   <button className="tk-icon" title="Edit contact" aria-label={'Edit ' + label(r)} onClick={() => show({ kind: 'edit', row: r })}><Pencil size={15} /></button>
                   <button className="tk-icon tk-trash" title="Delete contact" aria-label={'Delete ' + label(r)} onClick={() => show({ kind: 'delete', row: r })}><Trash2 size={15} /></button>
-                  <button className="tk-secondary" disabled={!r.ticket_id && !!reason} title={r.ticket_id ? 'Open ticket' : reason || 'New ticket'}
-                    onClick={() => r.ticket_id ? open(r.ticket_id) : show({ kind: 'ticket', row: r })}><Ticket size={15} />{r.ticket_id ? 'Open ticket' : 'New ticket'}</button>
+                  <button className="tk-secondary" disabled={!r.ticket_id && !!reason} title={r.ticket_id ? 'View ticket' : reason || 'New ticket'}
+                    onClick={() => r.ticket_id ? open(r.ticket_id) : show({ kind: 'ticket', row: r })}><Ticket size={15} />{r.ticket_id ? 'View ticket' : 'New ticket'}</button>
                   <button className="tk-secondary tk-convert" disabled={!!promote} title={promote || 'Convert to Presales'}
                     onClick={() => show({ kind: 'promote', row: r })}><UserPlus size={15} />{r.known ? 'Link to Clients' : 'Convert to Presales'}</button>
                 </>}

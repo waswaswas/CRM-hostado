@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useToast } from '@/components/ui/toaster'
-import { ArrowLeft, Plus, Trash2, Edit, Check, X } from 'lucide-react'
+import { ArrowLeft, Plus, Trash2, Edit, Copy, Check, X } from 'lucide-react'
 import {
   getMagicExtractRules,
   saveMagicExtractRules,
@@ -83,6 +83,29 @@ export function MagicExtractSettings() {
     setForm(newRule(rules.length))
     setShowForm(true)
   }
+
+  function startDuplicate(rule: MagicExtractRule) {
+    const nextOrder = Math.max(-1, ...rules.map(item => item.sort_order ?? 0)) + 1
+    const base = rule.name.trim() || 'Rule'
+    const used = new Set(rules.map(item => item.name.trim().toLowerCase()))
+    let name = base + ' (Copy)'
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = base + ' (Copy ' + n + ')'
+    setEditingId(null)
+    setForm({
+      ...rule,
+      id: crypto.randomUUID(),
+      name,
+      sort_order: nextOrder,
+      is_active: false,
+      variable_mapping: (rule.variable_mapping || []).map(mapping => ({ ...mapping })),
+    })
+    setShowForm(true)
+  }
+
+  const matchingRule = showForm && form.subject_match.trim() && rules.find(item =>
+    item.id !== editingId && item.is_active && item.subject_match_type === form.subject_match_type &&
+    item.subject_match.trim() === form.subject_match.trim()
+  )
 
   function startEdit(rule: MagicExtractRule) {
     setEditingId(rule.id)
@@ -341,11 +364,16 @@ export function MagicExtractSettings() {
                 <span className="text-sm">Active</span>
               </label>
             </div>
+            {matchingRule && (
+              <p role="status" className="text-sm text-muted-foreground">
+                The active rule “{matchingRule.name}” matches the same subject. Only the first successful extraction runs.
+              </p>
+            )}
             <div className="flex gap-2">
               <Button onClick={handleSave} disabled={saving}>
                 {saving ? 'Saving…' : <><Check className="mr-2 h-4 w-4" /> Save</>}
               </Button>
-              <Button variant="outline" onClick={cancelForm}>
+              <Button variant="outline" onClick={cancelForm} disabled={saving}>
                 <X className="mr-2 h-4 w-4" /> Cancel
               </Button>
             </div>
@@ -353,7 +381,7 @@ export function MagicExtractSettings() {
         </Card>
       ) : null}
 
-      {!loading && rules.length > 0 && (
+      {!loading && !showForm && rules.length > 0 && (
         <div className="space-y-2">
           <h2 className="text-lg font-semibold">Rules</h2>
           <ul className="space-y-2">
@@ -384,6 +412,16 @@ export function MagicExtractSettings() {
                           onClick={() => startEdit(rule)}
                         >
                           <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={saving}
+                          aria-label={`Duplicate ${rule.name}`}
+                          onClick={() => startDuplicate(rule)}
+                        >
+                          <Copy className="mr-1.5 h-4 w-4" /> Duplicate
                         </Button>
                         <Button
                           variant="outline"

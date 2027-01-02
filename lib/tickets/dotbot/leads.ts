@@ -11,6 +11,8 @@ export const columns = [
 export type Column = typeof columns[number]
 export type Lead = Record<Column, string> & { row: number }
 export type SavedLead = Lead & {
+  bookmarked: boolean
+  assigned_to: string | null; ticket_version: number | null; ticket_closed: boolean
   outreach_language?: Language | null
   id: string; filename: string; sheet: string; revision: number; ticket_id: string | null
   known: boolean; removed: boolean; blocked: boolean; client_id: string | null; contact_name: string; source: string

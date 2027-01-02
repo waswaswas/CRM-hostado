@@ -14,6 +14,9 @@ function failure(e: unknown) {
     lead_in_clients: 'This address is already in Clients. You can only start outreach with a raw contact.',
     lead_duplicate: 'This address is already in Raw contacts.',
     lead_locked: 'You cannot change an email after a ticket or opt-out.',
+    ticket_assignee: 'Choose a teammate with Outreach access.',
+    ticket_closed: 'Reopen this ticket before changing the assignee.',
+    ticket_changed: 'This ticket has changed. Check the refreshed list.',
     ticket_pending: 'Please wait for email delivery confirmation.',
     ticket_recipient: 'Check the contact email and try again.',
     ticket_forbidden: 'You also need Clients access to convert a contact.',
@@ -29,7 +32,7 @@ function failure(e: unknown) {
 }
 export async function listLeads(org: string, search: string, page: number, filter: string, source = '') {
   try {
-    if (!['all','email','missing','open','clients','new','eligible','deleted'].includes(filter) || !line(search, 254) || !line(source, 160) || !Number.isInteger(page) || page < 0 || page > 1000000) throw new TicketError('Check the filter.')
+    if (!['all','email','missing','open','clients','new','eligible','deleted','bookmarked'].includes(filter) || !line(search, 254) || !line(source, 160) || !Number.isInteger(page) || page < 0 || page > 1000000) throw new TicketError('Check the filter.')
     const { db, me } = await access(org)
     const result: { total: number; rows: SavedLead[]; sources: string[] } = checked(await db.rpc('gms_raw_contacts_page', {
       p_org: org, p_actor: me, p_query: search, p_page: page, p_filter: filter, p_source: source
@@ -65,11 +68,13 @@ export type RawChange =
   | ({ kind: 'add' | 'edit' } & ContactFields)
   | { kind: 'delete' | 'restore' }
   | { kind: 'language'; language: Language }
+  | { kind: 'bookmark'; value: boolean }
+  | { kind: 'assign'; assigned: string | null; ticket: string | null; version: number | null }
   | { kind: 'promote'; email: string }
 
 export async function manageRaw(org: string, id: string | null, revision: number | null, change: RawChange) {
   try {
-    if (!change || !['add','edit','delete','restore','promote','language'].includes(change.kind) ||
+    if (!change || !['add','edit','delete','restore','promote','language','bookmark','assign'].includes(change.kind) ||
         (change.kind === 'add' ? id !== null || revision !== null : !uuid(id) || !Number.isSafeInteger(revision)))
       throw new TicketError('Refresh the contact and try again.')
     if (change.kind === 'language' && !['BG','INT'].includes(change.language))
@@ -85,6 +90,22 @@ export async function manageRaw(org: string, id: string | null, revision: number
         throw new TicketError('Enter a name, company or email and check the contact details.')
     }
     const { db, me, allowed } = await access(org)
+    if (change.kind === 'assign') {
+      const { assigned, ticket, version } = change
+      if ((assigned !== null && !uuid(assigned)) || (ticket === null ? version !== null :
+          !uuid(ticket) || !assigned || !Number.isSafeInteger(version))) throw new TicketError('Check the assignee and refresh the list.')
+      const saved: string = checked(await db.rpc('gms_raw_assign', {
+        p_org: org, p_actor: me, p_lead: id, p_revision: revision, p_cmd: { assigned, ticket, version }
+      }))
+      return { ok: true as const, id: saved }
+    }
+    if (change.kind === 'bookmark') {
+      if (typeof change.value !== 'boolean') throw new TicketError('Invalid bookmark.')
+      const saved: string = checked(await db.rpc('gms_raw_bookmark', {
+        p_org: org, p_actor: me, p_lead: id, p_revision: revision, p_value: change.value
+      }))
+      return { ok: true as const, id: saved }
+    }
     if (change.kind === 'promote' && !await allowed('clients')) throw new TicketError('Clients access required.')
     const result: string = checked(await db.rpc('gms_raw_manage', {
       p_org: org, p_actor: me, p_lead: id, p_revision: revision, p_cmd: change
