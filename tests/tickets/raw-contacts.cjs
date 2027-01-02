@@ -83,7 +83,7 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
   const counts=()=>one('select (select count(*) from clients) clients,(select count(*) from tickets) tickets,(select count(*) from emails) emails')
   try {
     await db.exec('create role gms_local superuser login; set role gms_local;')
-    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql','supabase/migration_outreach_templates.sql','supabase/migration_outreach_signatures.sql']) await db.exec(read(f))
+    for(const f of ['tests/tickets/fixture.sql','supabase/migration_gms_tickets.sql','supabase/migration_dotbot_leads.sql','supabase/migration_outreach_contacts.sql','supabase/migration_outreach_templates.sql','supabase/migration_outreach_signatures.sql','supabase/migration_raw_sources.sql']) await db.exec(read(f))
     await query('insert into auth.users values($1),($2)',[actor,staff])
     await db.exec('set role service_role;')
     await query('insert into organizations(id) values($1),($2)',[org,other])
@@ -167,7 +167,7 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
     // Exercise the real Next server actions and mail reservation, replacing only
     // authentication, SMTP transport, cache invalidation and PostgREST transport.
     const rpc=async(name,args)=>{
-      assert.match(name,/^gms_(ticket_allowed|raw_manage|outreach_(change|finish)|lead_(list|start|import))$/)
+      assert.match(name,/^gms_(ticket_allowed|raw_manage|raw_contacts_page|outreach_(change|finish)|lead_(list|start|import))$/)
       const keys=Object.keys(args)
       const sql='select public.'+name+'('+keys.map((k,i)=>k+' => $'+(i+1)).join(',')+') as data'
       try { return await one(sql,keys.map(k=>['p_rows','p_cmd'].includes(k)?JSON.stringify(args[k]):args[k])) }
@@ -216,9 +216,27 @@ test('raw outreach, manual qualification, client reuse, suppression, isolation a
       assert.equal((await updateTicket({org,command:cmd})).ok,false)
     const manualEntry={kind:'add',name:'Demo',company:'Project',email:'direct@example.test',phone:'123',website:'',need:'Test',notes:''}
     assert.equal((await actions.manageRaw(other,null,null,manualEntry)).ok,false)
+    // Source is an exact, org-scoped filter before pagination, independent of free text.
+    const group=Array.from({length:27},(_,i)=>({...b,lead_id:'group-'+i,source_platform:'Freelance.bg',company_or_project:'group-'+i}))
+    const exact={...a,lead_id:'exact-source',source_platform:'Freelancer',need:'Freelance.bg',business_email:'exact@demo.example'}
+    assert.equal((await store([...group,exact])).saved,28)
+    await store([{...b,lead_id:'unrelated',source_platform:'Foreign only'}],other)
+    const queryPage=(page,source='Freelance.bg',query='',filter='all')=>actions.listLeads(org,query,page,filter,source)
+    const p0=await queryPage(0),p1=await queryPage(1)
+    assert.equal(p0.total,27)
+    assert.equal(p0.rows.length,25)
+    assert.equal(p1.rows.length,2)
+    assert.equal(new Set([...p0.rows,...p1.rows].map(r=>r.id)).size,27)
+    assert.ok(p0.sources.includes('Freelancer') && !p0.sources.includes('Foreign only'))
+    assert.equal((await queryPage(0,'Freelance.bg','group-26','missing')).total,1)
+    assert.equal((await queryPage(0,'Freelance.bg','','email')).total,0)
+    assert.equal((await queryPage(0,'Freelancer','exact-source','email')).total,1)
+    assert.equal((await queryPage(0,'x'.repeat(161))).ok,false)
+    await assert.rejects(call('gms_raw_contacts_page',[other,staff,'',0,'all','']),/lead_forbidden/)
     const entry=await actions.manageRaw(org,null,null,manualEntry)
     assert.equal(entry.ok,true)
     assert.equal((await actions.manageRaw(org,null,null,manualEntry)).ok,false)
+    assert.ok((await queryPage(0,'Manual',manualEntry.email)).rows.some(r=>r.id===entry.id))
     const edit={...manualEntry,kind:'edit',name:'Updated entry'}
     const direct={kind:'promote',email:manualEntry.email}
     const first={id:entry.id,revision:1}

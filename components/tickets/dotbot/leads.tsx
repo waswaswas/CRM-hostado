@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, FileSpreadsheet, Inbox, Lock, RefreshCw, Search, Upload, X } from 'lucide-react'
 import { batches, columns, headerIndex, mapping, preview, sample, type Lead, type SavedLead } from '@/lib/tickets/dotbot/leads'
 import { readWorkbook, maxBytes, type Sheet } from '@/lib/tickets/dotbot/workbook'
+import { SourceFilter } from './source-filter'
 import '../tickets.css'
 import './leads.css'
 
@@ -61,7 +62,7 @@ function Row({ item, start }: { item: Item; start?: (row: SavedLead) => void }) 
   return <details className="rc-row">
     <summary className="rc-grid">
       <span><b>{l.company_or_project || 'Row ' + l.row}</b><small>{l.business_email || 'No email on file'}</small></span>
-      <span>{l.source_platform || '—'}<small>{[l.market, l.grade, l.score].filter(Boolean).join(' · ')}</small></span>
+      <span>{l.source_platform || saved?.source || '—'}<small>{[l.market, l.grade, l.score].filter(Boolean).join(' · ')}</small></span>
       <span>{l.status?.replaceAll('_', ' ') || '—'}<small>{[l.deadline_date, l.deadline_time_sofia].filter(Boolean).join(' ') || 'No deadline'}</small></span>
       <span className={'tk-state ' + color}>{label}</span>
       <ChevronDown size={16} />
@@ -83,7 +84,8 @@ export function Leads({ org, api, demo }: Props) {
   const [reading, setReading] = useState(!api || !demo), [book, setBook] = useState<Book>()
   const [tab, setTab] = useState(0), [header, setHeader] = useState(0)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState('all'), [page, setPage] = useState(0)
-  const [saved, setSaved] = useState<{ total: number; rows: SavedLead[] }>({ total: 0, rows: [] })
+  const [source, setSource] = useState('')
+  const [saved, setSaved] = useState<{ total: number; rows: SavedLead[]; sources?: string[] }>({ total: 0, rows: [] })
   const [target, setTarget] = useState<SavedLead>(), [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), lock = useRef(false)
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [refresh, reload] = useState(0)
@@ -107,7 +109,7 @@ export function Leads({ org, api, demo }: Props) {
     setError('')
     const handle = setTimeout(async () => {
       try {
-        const response = await api.listLeads(org, query, page, filter)
+        const response = await api.listLeads(org, query, page, filter, source)
         if (cancelled) return
         if (!response.ok) { setSaved({ total: 0, rows: [] }); setError(response.message) }
         else if (page && !response.rows.length) setPage(0)
@@ -117,9 +119,9 @@ export function Leads({ org, api, demo }: Props) {
       } finally { if (!cancelled) setLoading(false) }
     }, 180)
     return () => { cancelled = true; clearTimeout(handle) }
-  }, [api, org, query, page, filter, refresh, reading])
+  }, [api, org, query, page, filter, refresh, reading, source])
   function reset() {
-    setPage(0); setSearch(''); setFilter('all'); setChecked(false); setError(''); setNotice(''); setTarget(undefined)
+    setPage(0); setSearch(''); setSource(''); setFilter('all'); setChecked(false); setError(''); setNotice(''); setTarget(undefined)
   }
   function browse(value: boolean) {
     if (!value && !demo) { window.location.assign('/tickets'); return }
@@ -215,6 +217,7 @@ export function Leads({ org, api, demo }: Props) {
         <label className="tk-search"><Search size={16} /><input placeholder="Search project, email, need or status" aria-label="Search raw contacts"
           value={search} maxLength={254} onChange={e => { setPage(0); setSearch(e.target.value) }} /></label>
         {!reading && <>
+          <SourceFilter sources={saved.sources} value={source} onChange={value => { setPage(0); setSource(value) }} />
           <select aria-label="Filter contacts" value={filter} onChange={e => { setPage(0); setFilter(e.target.value) }}>
             {Object.entries(filters).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
           </select>

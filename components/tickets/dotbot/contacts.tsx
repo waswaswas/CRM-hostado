@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Inbox, Pencil, RotateCcw, Search, Ticket, Trash2, UserPlus } from 'lucide-react'
 import { outreachLanguage, type Language } from '@/lib/tickets/model'
 import { columns, type SavedLead } from '@/lib/tickets/dotbot/leads'
+import { SourceFilter } from './source-filter'
 import { Avatar, Popup } from '../parts'
 
 export type RawApi = Pick<typeof import('@/app/actions/dotbot'), 'listLeads' | 'startLead' | 'manageRaw'>
@@ -27,9 +28,9 @@ const titles = {
 const label = (r: SavedLead) => r.contact_name || r.company_or_project || r.business_email || 'Raw contact'
 const size = 25
 
-function useContacts({ api, org }: Props, filter: string, search: string, reload: number) {
+function useContacts({ api, org }: Props, filter: string, search: string, reload: number, source = '') {
   const [page, setPage] = useState(0)
-  const [result, set] = useState<{ rows: SavedLead[]; total: number }>({ rows: [], total: 0 })
+  const [result, set] = useState<{ rows: SavedLead[]; total: number; sources?: string[] }>({ rows: [], total: 0 })
   const [loading, pending] = useState(true)
   const [error, fail] = useState('')
   useEffect(() => {
@@ -38,7 +39,7 @@ function useContacts({ api, org }: Props, filter: string, search: string, reload
     fail('')
     const handle = setTimeout(async () => {
       try {
-        const response = await api.listLeads(org, search.trim(), page, filter)
+        const response = await api.listLeads(org, search.trim(), page, filter, source)
         if (cancelled) return
         if (!response.ok) { fail(response.message); set({ rows: [], total: 0 }) }
         else if (page && !response.rows.length) setPage(0)
@@ -48,7 +49,7 @@ function useContacts({ api, org }: Props, filter: string, search: string, reload
       } finally { if (!cancelled) pending(false) }
     }, search ? 180 : 0)
     return () => { cancelled = true; clearTimeout(handle) }
-  }, [api.listLeads, org, filter, search, page, reload])
+  }, [api.listLeads, org, filter, search, page, reload, source])
   const pages = Math.ceil(result.total / size)
   const pager = pages > 1 && <div className="tk-flex">
     <button className="tk-icon" type="button" disabled={!page || loading} aria-label="Previous contacts" onClick={() => setPage(page-1)}><ChevronLeft size={16} /></button>
@@ -157,16 +158,17 @@ function ContactForm({ props, dialog, done }: {
 
 export function RawContacts(props: Props) {
   const { active, dialog, show, canClient, open, refresh, setCount } = props
+  const [source, setSource] = useState('')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [revision, bump] = useState(0)
   const [saving, setSaving] = useState<{ id: string; language: Language }>()
   const [notice, setNotice] = useState<{ text: string; client?: string }>()
-  const list = useContacts(props, filter, search, props.reload + revision)
-  const reset = () => { setSearch(''); setFilter('all'); list.first() }
+  const list = useContacts(props, filter, search, props.reload + revision, source)
+  const reset = () => { setSearch(''); setSource(''); setFilter('all'); list.first() }
   useEffect(() => {
-    if (!list.loading && !list.error && !search && filter === 'all') setCount(list.total)
-  }, [list.loading, list.error, list.total, filter, search, setCount])
+    if (!list.loading && !list.error && !search && !source && filter === 'all') setCount(list.total)
+  }, [list.loading, list.error, list.total, filter, search, source, setCount])
   useEffect(() => {
     if (!notice) return
     const handle = setTimeout(() => setNotice(undefined), 6500)
@@ -202,6 +204,7 @@ export function RawContacts(props: Props) {
           <input aria-label="Search raw contacts" maxLength={254} placeholder="Search name, company, phone or email"
             value={search} onChange={e => { setSearch(e.target.value); list.first() }} />
         </label>
+        <SourceFilter sources={list.sources} value={source} onChange={value => { setSource(value); list.first() }} />
         <select aria-label="Filter contacts" value={filter} onChange={e => { setFilter(e.target.value); list.first() }}>
           {Object.entries(filters).map(([v,name]) => <option key={v} value={v}>{name}</option>)}
         </select>
@@ -242,8 +245,8 @@ export function RawContacts(props: Props) {
             </div>
           </div>
         }) : <div className="tk-empty">
-          <Inbox size={29} /><h2>{search || filter !== 'all' ? 'No matching contacts' : 'No raw contacts yet'}</h2>
-          {search || filter !== 'all' ? <button className="tk-text" onClick={reset}>Reset filters</button> :
+          <Inbox size={29} /><h2>{search || source || filter !== 'all' ? 'No matching contacts' : 'No raw contacts yet'}</h2>
+          {search || source || filter !== 'all' ? <button className="tk-text" onClick={reset}>Reset filters</button> :
             <button className="tk-text" onClick={() => show({ kind: 'add' })}>Add your first contact</button>}
         </div>}
       <footer className="tk-row"><small>{list.total} {list.total === 1 ? 'contact' : 'contacts'} · Select a name for details</small>{list.pager}</footer>

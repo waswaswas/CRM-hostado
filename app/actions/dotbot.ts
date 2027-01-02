@@ -27,12 +27,12 @@ function failure(e: unknown) {
   const message = e instanceof TicketError ? e.message : e instanceof Error ? messages[e.message] : ''
   return { ok: false as const, message: message || 'Could not confirm the result. Refresh before continuing.' }
 }
-export async function listLeads(org: string, search: string, page: number, filter: string) {
+export async function listLeads(org: string, search: string, page: number, filter: string, source = '') {
   try {
-    if (!['all','email','missing','open','clients','new','eligible','deleted'].includes(filter) || !line(search, 254) || !Number.isInteger(page) || page < 0 || page > 1000000) throw new TicketError('Check the filter.')
+    if (!['all','email','missing','open','clients','new','eligible','deleted'].includes(filter) || !line(search, 254) || !line(source, 160) || !Number.isInteger(page) || page < 0 || page > 1000000) throw new TicketError('Check the filter.')
     const { db, me } = await access(org)
-    const result: { total: number; rows: SavedLead[] } = checked(await db.rpc('gms_lead_list', {
-      p_org: org, p_actor: me, p_query: search, p_page: page, p_filter: filter
+    const result: { total: number; rows: SavedLead[]; sources: string[] } = checked(await db.rpc('gms_raw_contacts_page', {
+      p_org: org, p_actor: me, p_query: search, p_page: page, p_filter: filter, p_source: source
     }))
     return { ok: true as const, ...result }
   } catch (e) { return failure(e) }
